@@ -615,13 +615,9 @@ private fun JobPanel(d: Device) {
     if (jobs.size < 2) {
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Aspirar, trapear o ambas", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("Tu aspiradora guarda esta opción con un nombre que no reconozco. Mandame sus datos y la sumo.",
+                Text("Barrer, trapear o ambas", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Tu modelo no deja cambiar esto desde otras apps: solo se elige en la app Tuya, y la aspiradora recuerda lo último que elegiste. Desde acá sí manejás la succión y el agua.",
                     color = C.Sub, fontSize = 14.sp)
-                BigButton("Enviar datos de la aspiradora", Modifier.fillMaxWidth(), filled = true) {
-                    ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
-                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, Casa.diagnostic()), "Enviar datos"))
-                }
             }
         }
     }

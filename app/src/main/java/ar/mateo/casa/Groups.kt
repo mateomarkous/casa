@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -280,6 +281,7 @@ fun ReorderGrid(
     onMove: (String, String) -> Unit,
     canMerge: (String, String) -> Boolean,
     onMerge: (String, String) -> Unit,
+    onLongPress: (String) -> Unit = {},
     tile: @Composable (key: String, highlight: Boolean) -> Unit,
 ) {
     val gap = 14.dp
@@ -300,7 +302,10 @@ fun ReorderGrid(
         val merge by rememberUpdatedState(onMerge)
         val can by rememberUpdatedState(canMerge)
         val start by rememberUpdatedState(onStartEdit)
+        val longPress by rememberUpdatedState(onLongPress)
         val scope = rememberCoroutineScope()
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var moved by remember { mutableStateOf(0f) }
         fun slot(i: Int) = Offset((i % 2) * (wPx + gPx), (i / 2) * (hPx + gPx))
         val rows = (keys.size + 1) / 2
         val wiggle = rememberInfiniteTransition(label = "w")
@@ -328,13 +333,17 @@ fun ReorderGrid(
                             .pointerInput(k) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
-                                        start()
+                                        Haptics.heavy(ctx)
                                         dragPos = slot(keysNow.indexOf(k).coerceAtLeast(0))
-                                        dragKey = k; mergeKey = null; hoverIdx = -1
+                                        dragKey = k; mergeKey = null; hoverIdx = -1; moved = 0f
                                     },
                                     onDrag = drag@{ ch, amt ->
                                         ch.consume()
                                         dragPos += amt
+                                        val wasStill = moved < 30f
+                                        moved += amt.getDistance()
+                                        if (wasStill && moved >= 30f) start()
+                                        if (moved < 30f) return@drag
                                         val ks = keysNow
                                         val from = ks.indexOf(k)
                                         if (from < 0) return@drag
@@ -358,7 +367,9 @@ fun ReorderGrid(
                                         val p = dragPos
                                         scope.launch { anim.snapTo(p) }
                                         mergeKey?.let { t -> merge(k, t) }
+                                        val still = moved < 30f
                                         dragKey = null; mergeKey = null
+                                        if (still) longPress(k)
                                     },
                                     onDragCancel = {
                                         val p = dragPos
@@ -386,9 +397,14 @@ fun HomeDevices(onSettings: () -> Unit) {
     var onlyOn by rememberSaveable { mutableStateOf(false) }
     var renameId by remember { mutableStateOf<String?>(null) }
     var askNew by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val editing = HomeUi.editing
     BackHandler(enabled = editing) { HomeUi.stop() }
     val rootKeys = Layout.root.filter { if (Layout.isFolder(it)) Layout.folders.containsKey(Layout.fid(it)) else byKey.containsKey(it) }
+    // El widget y el botón de la cortina se actualizan con lo que se ve acá
+    val sig = rootKeys.joinToString() + all.joinToString { if (it.on) "1" else "0" } + Looks.version.value
+    LaunchedEffect(sig) { if (all.isNotEmpty()) Widgets.publish(ctx, rootKeys, byKey) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -401,7 +417,7 @@ fun HomeDevices(onSettings: () -> Unit) {
                 if (on.isEmpty()) Text("No hay nada prendido.", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp))
                 on.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth().height(150.dp + 14.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        pair.forEach { DeviceTile(it, false, false, false, Modifier.weight(1f)) { tapItem(it) } }
+                        pair.forEach { DeviceTile(it, false, false, false, Modifier.weight(1f)) { tapItem(it, ctx) } }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -417,6 +433,7 @@ fun HomeDevices(onSettings: () -> Unit) {
                     onMove = { a, b -> Layout.moveRoot(a, b) },
                     canMerge = { a, b -> !Layout.isFolder(a) || Layout.isFolder(b) },
                     onMerge = { a, b -> Layout.merge(a, b)?.let { renameId = it } },
+                    onLongPress = { sheet = it },
                 ) { k, hl ->
                     if (Layout.isFolder(k)) {
                         val f = Layout.folders[Layout.fid(k)]
@@ -425,7 +442,7 @@ fun HomeDevices(onSettings: () -> Unit) {
                         val it = byKey[k]
                         if (it != null) DeviceTile(it, editing, k in HomeUi.selected, hl, Modifier.fillMaxSize()) {
                             if (editing) { if (k in HomeUi.selected) HomeUi.selected.remove(k) else HomeUi.selected.add(k) }
-                            else tapItem(it)
+                            else tapItem(it, ctx)
                         }
                     }
                 }
@@ -459,12 +476,14 @@ fun HomeDevices(onSettings: () -> Unit) {
     renameId?.let { id ->
         NameDialog("¿Cómo se llama la carpeta?", "", onDismiss = { renameId = null }) { name -> Layout.rename(id, name); renameId = null }
     }
+    sheet?.let { k -> QuickSheet(k, byKey) { sheet = null } }
 }
 
 /** Carpeta vacía para llenarla después desde la pantalla de agregar. */
 fun Layout.newFolderEmpty(name: String): String = newFolder(name, emptyList())
 
-private fun tapItem(it: Item) {
+private fun tapItem(it: Item, ctx: android.content.Context) {
+    Haptics.tick(ctx)
     if (it.switchable) setItems(listOf(it), !it.on) else Nav.go(Screen.DeviceDetail(it.dev.id))
 }
 
@@ -479,7 +498,7 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
             Column(Modifier.weight(1f)) {
                 Text(home.uppercase(), color = C.Sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
                 Spacer(Modifier.height(6.dp))
-                Text(hello, color = C.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+                Text(hello, color = C.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
             }
             RoundIcon({ ThemeState.set(if (ThemeState.dark) "light" else "dark") }) {
                 Canvas(Modifier.size(20.dp)) { if (ThemeState.dark) drawMoon(C.Text) else drawSun(C.Text) }
@@ -631,8 +650,12 @@ private fun tileShape() = RoundedCornerShape(28.dp)
 fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val on = it.on
     val vac = it.kind == Kind.VACUUM
-    val top by animateColorAsState(if (on) (if (vac) C.VacTop else C.InvTop) else C.CardTop, label = "t1")
-    val bottom by animateColorAsState(if (on) (if (vac) C.VacBottom else C.InvBottom) else C.Card, label = "t2")
+    val tint = Looks.tint(it.key, it.kind)
+    val top by animateColorAsState(if (on) tint.top else C.CardTop, label = "t1")
+    val bottom by animateColorAsState(if (on) tint.bottom else C.Card, label = "t2")
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, label = "press")
     val txt = if (on) C.InvText else C.Text
     val sub = if (on) C.InvSub else C.Sub
     Column(
@@ -641,12 +664,19 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
             .clip(tileShape())
             .background(Brush.verticalGradient(listOf(top, bottom)))
             .let { m -> if (highlight || selected) m.border(2.dp, if (on) Color.White else C.Amber, tileShape()) else m }
-            .clickable(onClick = onClick)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(interactionSource = press, indication = null, onClick = onClick)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) C.InvIconBg else C.Card2), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(22.dp)) { drawKind(it.kind, if (on) C.InvIcon else C.Sub) }
+            val bat = if (vac) it.dev.battery() else null
+            if (bat != null) {
+                Ring(bat / 100f, 44.dp, if (on) Color.White else if (bat < 20) C.Red else C.Teal,
+                    track = if (on) Color(0x33FFFFFF) else C.Card2, stroke = 3.dp) {
+                    Canvas(Modifier.size(20.dp)) { drawIcon(Looks.iconFor(it), if (on) C.InvIcon else C.Sub) }
+                }
+            } else Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) C.InvIconBg else C.Card2), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(22.dp)) { drawIcon(Looks.iconFor(it), if (on) C.InvIcon else C.Sub) }
             }
             Spacer(Modifier.weight(1f))
             if (editing) {
@@ -672,7 +702,8 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
         Spacer(Modifier.weight(1f))
         Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
-        Text(it.status(), color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (vac) it.dev.str("status")?.let { s -> label(s) } ?: it.status() else it.status(),
+            color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -689,6 +720,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
     val items = f.items.mapNotNull { byKey[it] }
     val sw = items.filter { it.switchable }
     val onN = sw.count { it.on }
+    val tint = Looks.tint("f:${f.id}", null)
     Column(
         modifier
             .shadow(if (highlight) 22.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
@@ -701,15 +733,13 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
         Row(verticalAlignment = Alignment.Top) {
             // Mini grilla 2x2 con los primeros equipos
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (r in 0..1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (c in 0..1) {
-                        val it = items.getOrNull(r * 2 + c)
-                        Box(
-                            Modifier.size(24.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (it == null) C.Card2.copy(alpha = 0.5f) else if (it.on) C.Amber else C.Card2),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (it != null) Canvas(Modifier.size(12.dp)) { drawKind(it.kind, if (it.on) C.OnAccent else C.Sub) }
+                items.take(4).chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { it ->
+                            Box(
+                                Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(if (it.on) tint.solid else C.Card2),
+                                contentAlignment = Alignment.Center,
+                            ) { Canvas(Modifier.size(12.dp)) { drawIcon(Looks.iconFor(it), if (it.on) Color.White else C.Sub) } }
                         }
                     }
                 }
@@ -717,7 +747,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
             Spacer(Modifier.weight(1f))
             if (!editing && sw.isNotEmpty()) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) C.Amber else C.Card2)
+                    Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) tint.solid else C.Card2)
                         .clickable { setItems(sw, onN == 0) },
                     contentAlignment = Alignment.Center,
                 ) { PowerGlyph(Modifier.size(14.dp), if (onN > 0) C.OnAccent else C.Sub) }
@@ -747,6 +777,8 @@ fun FolderScreen(id: String) {
     var editing by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var askDissolve by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     BackHandler(enabled = editing) { editing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
@@ -764,10 +796,11 @@ fun FolderScreen(id: String) {
             onMove = { a, b -> Layout.moveInFolder(id, a, b) },
             canMerge = { _, _ -> false },
             onMerge = { _, _ -> },
+            onLongPress = { sheet = it },
         ) { k, _ ->
             val it = byKey[k]
             if (it != null) Box(Modifier.fillMaxSize()) {
-                DeviceTile(it, false, false, false, Modifier.fillMaxSize()) { if (!editing) tapItem(it) }
+                DeviceTile(it, false, false, false, Modifier.fillMaxSize()) { if (!editing) tapItem(it, ctx) }
                 if (editing) Box(
                     Modifier.align(Alignment.TopEnd).padding(10.dp).size(30.dp)
                         .shadow(6.dp, CircleShape).clip(CircleShape).background(C.Red).clickable { Layout.removeFromFolder(id, k) },
@@ -791,6 +824,7 @@ fun FolderScreen(id: String) {
         }
         Spacer(Modifier.height(24.dp))
     }
+    sheet?.let { k -> QuickSheet(k, byKey) { sheet = null } }
     if (rename) NameDialog("Nombre de la carpeta", f.name, onDismiss = { rename = false }) { Layout.rename(id, it); rename = false }
     if (askDissolve) AlertDialog(
         onDismissRequest = { askDissolve = false },

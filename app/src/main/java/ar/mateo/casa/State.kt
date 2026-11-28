@@ -86,6 +86,7 @@ object Casa {
         loadApis()
         accounts.clear(); accounts.addAll(apis.keys.sorted())
         loggedIn.value = apis.containsKey(0)
+        if (devices.isEmpty()) DeviceCache.load()
     }
 
     private fun isGoogle(id: String) = id.startsWith(GHome.PREFIX)
@@ -181,6 +182,7 @@ object Casa {
                 order.clear(); order.addAll(list.sortedWith(compareBy({ it.room ?: "~" }, { it.name })).map { it.id })
                 if (wantScenes) { scenes.clear(); scenes.addAll(sc) }
                 loading.value = false
+                if (failed.isEmpty()) DeviceCache.save()
                 val e = err
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
                 if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
@@ -284,3 +286,55 @@ object Casa {
 
 @Suppress("unused")
 private fun JsonElement.objOrNull(): JsonObject? = try { jsonObject } catch (_: Exception) { null }
+
+
+/** Guarda la última lista de equipos para que la app abra al instante. */
+object DeviceCache {
+    private fun spec(sp: Spec) = JsonObject(mapOf("c" to JsonPrimitive(sp.code), "t" to JsonPrimitive(sp.type),
+        "v" to JsonPrimitive(sp.values), "n" to JsonPrimitive(sp.name ?: "")))
+    private fun specs(m: Map<String, Spec>) = JsonObject(m.mapValues { spec(it.value) })
+    private fun JsonElement?.txt(): String? = (this as? JsonPrimitive)?.content
+    private fun readSpecs(e: JsonElement?): Map<String, Spec> = (e as? JsonObject)?.mapValues { (_, v) ->
+        val o = v.jsonObject
+        Spec(o["c"].txt() ?: "", o["t"].txt() ?: "", o["v"].txt() ?: "{}", o["n"].txt()?.ifEmpty { null })
+    } ?: emptyMap()
+
+    fun save() {
+        try {
+            val arr = kotlinx.serialization.json.JsonArray(Casa.order.mapNotNull { Casa.devices[it] }.map { d ->
+                JsonObject(mapOf(
+                    "id" to JsonPrimitive(d.id), "name" to JsonPrimitive(d.name), "cat" to JsonPrimitive(d.category),
+                    "prod" to JsonPrimitive(d.productName), "icon" to JsonPrimitive(d.icon ?: ""), "on" to JsonPrimitive(d.online),
+                    "home" to JsonPrimitive(d.homeId), "st" to JsonObject(d.status), "fn" to specs(d.functions),
+                    "ss" to specs(d.statusSpecs), "room" to JsonPrimitive(d.room ?: ""), "acc" to JsonPrimitive(d.account),
+                ))
+            })
+            val homes = kotlinx.serialization.json.JsonArray(Casa.homes.map { JsonObject(mapOf("id" to JsonPrimitive(it.id), "n" to JsonPrimitive(it.name))) })
+            Store.putString("cache_devices", arr.toString())
+            Store.putString("cache_homes", homes.toString())
+        } catch (_: Exception) {}
+    }
+
+    fun load() {
+        try {
+            val raw = Store.getString("cache_devices") ?: return
+            val arr = kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonArray
+            val list = arr.map { e ->
+                val o = e.jsonObject
+                Device(
+                    id = o["id"].txt()!!, name = o["name"].txt() ?: "", category = o["cat"].txt() ?: "",
+                    productName = o["prod"].txt() ?: "", icon = o["icon"].txt()?.ifEmpty { null },
+                    online = o["on"].txt() == "true", homeId = o["home"].txt() ?: "",
+                    status = (o["st"] as? JsonObject) ?: emptyMap(), functions = readSpecs(o["fn"]), statusSpecs = readSpecs(o["ss"]),
+                    room = o["room"].txt()?.ifEmpty { null }, account = o["acc"].txt()?.toIntOrNull() ?: 0,
+                )
+            }
+            list.forEach { Casa.devices[it.id] = it }
+            Casa.order.clear(); Casa.order.addAll(list.map { it.id })
+            Store.getString("cache_homes")?.let { h ->
+                val ha = kotlinx.serialization.json.Json.parseToJsonElement(h) as kotlinx.serialization.json.JsonArray
+                Casa.homes.clear(); Casa.homes.addAll(ha.map { Home(it.jsonObject["id"].txt() ?: "", it.jsonObject["n"].txt() ?: "") })
+            }
+        } catch (_: Exception) {}
+    }
+}

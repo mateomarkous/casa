@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -271,24 +272,8 @@ private fun VacuumPanel(d: Device) {
         }
     }
 
-    // Preferencias
-    val suction = d.functions["suction"]?.takeIf { it.type.equals("Enum", true) }
-    val water = d.functions["cistern"]?.takeIf { it.type.equals("Enum", true) }
-    if (suction != null || water != null) {
-        SectionLabel("Preferencias")
-        CardBox(Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (suction != null) {
-                    Text("Potencia de succión", color = C.Text, fontSize = 15.sp)
-                    Segmented(suction.range.map { it to label(it) }, d.str("suction"), C.Teal) { Casa.send(d.id, "suction" to it) }
-                }
-                if (water != null) {
-                    Text("Agua para la mopa", color = C.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
-                    Segmented(water.range.map { it to label(it) }, d.str("cistern"), C.Teal) { Casa.send(d.id, "cistern" to it) }
-                }
-            }
-        }
-    }
+    // Qué hace: aspirar, trapear o ambas
+    JobPanel(d)
 
     // Control manual (plegado)
     d.functions["direction_control"]?.let { spec ->
@@ -480,5 +465,155 @@ private fun IntSlider(d: Device, s: Spec) {
             },
             colors = SliderDefaults.colors(thumbColor = accentFor(d.kind()), activeTrackColor = accentFor(d.kind())),
         )
+    }
+}
+
+
+// ---------------- Aspirar / Trapear / Ambas ----------------
+
+enum class Job(val title: String, val sub: String) {
+    SWEEP("Aspirar", "Sin agua"), BOTH("Aspirar y trapear", "Con agua"), MOP("Trapear", "Solo mopa")
+}
+
+private val OFF_VALUES = setOf("closed", "close", "off", "none", "no")
+private fun isOff(v: String?) = v != null && v.lowercase() in OFF_VALUES
+
+/** Código propio del equipo para elegir aspirar/trapear, si lo tiene. */
+private fun Device.jobCode(): String? = listOf("clean_mode", "work_mode", "mode_switch", "sweep_mop_mode", "sweep_mode", "clean_type")
+    .firstOrNull { c -> functions[c]?.takeIf { it.type.equals("Enum", true) }?.range?.any { "mop" in it.lowercase() } == true }
+
+private fun jobOf(value: String): Job? {
+    val v = value.lowercase()
+    return when {
+        "mop" in v && ("sweep" in v || "and" in v || "both" in v || "vac" in v) -> Job.BOTH
+        "mop" in v -> Job.MOP
+        "sweep" in v || "vac" in v || "suck" in v -> Job.SWEEP
+        else -> null
+    }
+}
+
+private fun Device.waterOn() = functions["cistern"]?.range?.filterNot { isOff(it) } ?: emptyList()
+private fun Device.suctionOn() = functions["suction"]?.range?.filterNot { isOff(it) } ?: emptyList()
+
+fun Device.jobs(): List<Job> {
+    jobCode()?.let { c -> return functions[c]!!.range.mapNotNull { jobOf(it) }.distinct().sortedBy { it.ordinal } }
+    val cis = functions["cistern"]?.range ?: return emptyList()
+    val out = mutableListOf<Job>()
+    if (cis.any { isOff(it) }) out += Job.SWEEP
+    if (waterOn().isNotEmpty()) out += Job.BOTH
+    if (functions["suction"]?.range?.any { isOff(it) } == true && waterOn().isNotEmpty()) out += Job.MOP
+    return out
+}
+
+fun Device.currentJob(): Job? {
+    jobCode()?.let { c -> return str(c)?.let { jobOf(it) } }
+    val w = str("cistern") ?: return null
+    return when {
+        isOff(w) -> Job.SWEEP
+        isOff(str("suction")) -> Job.MOP
+        else -> Job.BOTH
+    }
+}
+
+fun Device.jobCommands(job: Job): Array<Pair<String, Any?>> {
+    jobCode()?.let { c ->
+        val v = functions[c]!!.range.firstOrNull { jobOf(it) == job } ?: return emptyArray()
+        return arrayOf(c to v)
+    }
+    val cmds = mutableListOf<Pair<String, Any?>>()
+    val water = waterOn(); val suc = suctionOn()
+    val lastWater = Store.getString("water:$id")?.takeIf { it in water } ?: water.getOrNull(water.size / 2)
+    val lastSuc = Store.getString("suction:$id")?.takeIf { it in suc } ?: suc.getOrNull(suc.size / 2)
+    when (job) {
+        Job.SWEEP -> {
+            functions["cistern"]?.range?.firstOrNull { isOff(it) }?.let { cmds += "cistern" to it }
+            if (isOff(str("suction")) && lastSuc != null) cmds += "suction" to lastSuc
+        }
+        Job.BOTH -> {
+            if (lastWater != null) cmds += "cistern" to lastWater
+            if (isOff(str("suction")) && lastSuc != null) cmds += "suction" to lastSuc
+        }
+        Job.MOP -> {
+            if (lastWater != null) cmds += "cistern" to lastWater
+            functions["suction"]?.range?.firstOrNull { isOff(it) }?.let { cmds += "suction" to it }
+        }
+    }
+    return cmds.toTypedArray()
+}
+
+@Composable
+private fun JobPanel(d: Device) {
+    val jobs = d.jobs()
+    val water = d.waterOn()
+    val suc = d.suctionOn()
+    if (jobs.isEmpty() && water.isEmpty() && suc.isEmpty()) return
+    val job = d.currentJob()
+    SectionLabel("Qué querés que haga")
+    if (jobs.size > 1) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            jobs.forEach { j ->
+                val sel = j == job
+                val bg by androidx.compose.animation.animateColorAsState(if (sel) C.Teal else C.Card, label = "job")
+                Column(
+                    Modifier.weight(1f).height(118.dp)
+                        .shadow(if (sel) 16.dp else 8.dp, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp)).background(bg)
+                        .clickable { Casa.send(d.id, *d.jobCommands(j)) }.padding(14.dp),
+                ) {
+                    Canvas(Modifier.size(30.dp)) { drawJob(j, if (sel) Color(0xFF0A0A0B) else C.Teal) }
+                    Spacer(Modifier.weight(1f))
+                    Text(j.title, color = if (sel) Color(0xFF0A0A0B) else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        lineHeight = 17.sp, maxLines = 2)
+                    Text(j.sub, color = if (sel) Color(0xAA0A0A0B) else C.Sub, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+    val showSuction = suc.isNotEmpty() && job != Job.MOP
+    val showWater = water.isNotEmpty() && job != Job.SWEEP && job != null
+    if (showSuction || showWater || job == Job.SWEEP) {
+        CardBox(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showSuction) {
+                    Text("Potencia de succión", color = C.Text, fontSize = 15.sp)
+                    Segmented(suc.map { it to label(it) }, d.str("suction"), C.Teal) {
+                        Store.putString("suction:${d.id}", it); Casa.send(d.id, "suction" to it)
+                    }
+                }
+                if (showWater) {
+                    Text("Flujo de agua", color = C.Text, fontSize = 15.sp, modifier = Modifier.padding(top = if (showSuction) 6.dp else 0.dp))
+                    Segmented(water.map { it to label(it) }, d.str("cistern")?.takeUnless { isOff(it) }, C.Teal) {
+                        Store.putString("water:${d.id}", it); Casa.send(d.id, "cistern" to it)
+                    }
+                    Text("Acordate de poner el tanque con agua y la mopa.", color = C.Sub, fontSize = 13.sp)
+                } else if (job == Job.SWEEP) {
+                    Text("Sin agua: solo aspira. Podés sacar la mopa.", color = C.Sub, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = if (showSuction) 6.dp else 0.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJob(j: Job, color: Color) {
+    val w = size.minDimension
+    val st = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.08f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    fun drop(cx: Float, cy: Float, r: Float) {
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(cx, cy - r * 1.6f)
+            cubicTo(cx + r * 1.1f, cy - r * 0.2f, cx + r, cy + r, cx, cy + r)
+            cubicTo(cx - r, cy + r, cx - r * 1.1f, cy - r * 0.2f, cx, cy - r * 1.6f)
+            close()
+        }
+        drawPath(p, color, style = st)
+    }
+    fun swirl(cx: Float, cy: Float, r: Float) {
+        drawCircle(color, r, androidx.compose.ui.geometry.Offset(cx, cy), style = st)
+        drawCircle(color, r * 0.35f, androidx.compose.ui.geometry.Offset(cx, cy))
+    }
+    when (j) {
+        Job.SWEEP -> swirl(w / 2, w / 2, w * 0.4f)
+        Job.MOP -> drop(w / 2, w * 0.58f, w * 0.26f)
+        Job.BOTH -> { swirl(w * 0.34f, w * 0.55f, w * 0.26f); drop(w * 0.76f, w * 0.52f, w * 0.15f) }
     }
 }

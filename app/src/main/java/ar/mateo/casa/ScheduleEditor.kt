@@ -47,6 +47,11 @@ fun Device.scheduleActions(): List<Action> {
     val out = mutableListOf<Action>()
     if (kind() == Kind.VACUUM) {
         vacuumStartCode()?.let { out += Action("Limpiar", listOf(it to j(true))) }
+        jobs().forEach { jb ->
+            vacuumStartCode()?.let { st ->
+                out += Action(jb.title, jobCommands(jb).mapNotNull { (k, v) -> v?.let { k to j(it) } } + (st to j(true)))
+            }
+        }
         vacuumModes().forEach { m ->
             vacuumStartCode()?.let { st -> out += Action("Limpiar en modo ${label(m)}", listOf("mode" to j(m), st to j(true))) }
         }

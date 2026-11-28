@@ -77,13 +77,18 @@ object Casa {
         for (slot in Store.slots()) if (!apis.containsKey(slot)) Store.session(slot)?.let { apis[slot] = makeApi(slot, it) }
     }
 
+    private var appCtx: Context? = null
+
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         Store.init(ctx)
         Schedules.init(ctx)
         loadApis()
         accounts.clear(); accounts.addAll(apis.keys.sorted())
         loggedIn.value = apis.containsKey(0)
     }
+
+    private fun isGoogle(id: String) = id.startsWith(GHome.PREFIX)
 
     /** Para usar fuera de la UI (horarios): todas las cuentas. */
     fun allApis(ctx: Context): List<TuyaApi> {
@@ -159,6 +164,15 @@ object Casa {
                     list += devices.values.filter { it.account == slot }
                 }
             }
+            // Equipos de Google Home (Macroled, etc.)
+            val ctx = appCtx
+            if (ctx != null && GHome.enabled) {
+                try { list += kotlinx.coroutines.runBlocking { GHome.devices(ctx) } }
+                catch (e: Throwable) {
+                    list += devices.values.filter { isGoogle(it.id) }
+                    if (err == null) err = Exception("Google Home: " + (e.message ?: "no responde"))
+                }
+            }
             ui {
                 homes.clear(); homes.addAll(hs)
                 list.forEach { if (busy[it.id] != true) devices[it.id] = it }
@@ -185,6 +199,7 @@ object Casa {
 
     /** Manda una orden y actualiza la pantalla al instante (sin esperar a Tuya). */
     fun send(deviceId: String, vararg cmds: Pair<String, Any?>) {
+        if (isGoogle(deviceId)) { sendGoogle(deviceId, cmds.toList()); return }
         val a = apis[devices[deviceId]?.account ?: 0] ?: return
         devices[deviceId]?.let { d ->
             val st = d.status.toMutableMap()
@@ -203,7 +218,27 @@ object Casa {
         }
     }
 
+    private fun sendGoogle(deviceId: String, cmds: List<Pair<String, Any?>>) {
+        val ctx = appCtx ?: return
+        val before = devices[deviceId]?.bool(GHome.SWITCH)
+        devices[deviceId]?.let { d ->
+            val st = d.status.toMutableMap()
+            cmds.forEach { (c, v) -> st[c] = TuyaApi.toJson(v) }
+            devices[deviceId] = d.copy(status = st)
+        }
+        busy[deviceId] = true
+        io.execute {
+            try { kotlinx.coroutines.runBlocking { GHome.apply(ctx, deviceId, cmds, before) }; ui { error.value = null } }
+            catch (e: Throwable) { ui { error.value = "No se pudo: " + (e.message ?: "Google Home no responde") } }
+            finally {
+                Thread.sleep(1500)
+                ui { busy.remove(deviceId); refresh() }
+            }
+        }
+    }
+
     fun refreshOne(deviceId: String) {
+        if (isGoogle(deviceId)) { refresh(); return }
         val slot = devices[deviceId]?.account ?: 0
         val a = apis[slot] ?: return
         io.execute {

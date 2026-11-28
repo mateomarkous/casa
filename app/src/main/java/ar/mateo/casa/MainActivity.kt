@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 sealed class Screen {
     data object Home : Screen()
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Casa.init(this)
+        GHome.register(this)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { CasaTheme { AppRoot() } }
     }
@@ -295,12 +297,12 @@ fun SchedulesTab() {
     LazyColumn(Modifier.fillMaxSize()) {
         item { Header("Horarios", "Los dispara tu celular") { SettingsButton() } }
         item { ExactAlarmHint() }
-        if (Schedules.list.isEmpty()) item {
+        if (Schedules.visible().isEmpty()) item {
             CardBox(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Text("Todavía no hay horarios. Entrá a un equipo y tocá \"Agregar horario\".", color = C.Sub)
             }
         }
-        items(Schedules.list, key = { it.id }) { s -> ScheduleRow(s, showDevice = true) }
+        items(Schedules.visible(), key = { it.id }) { s -> ScheduleRow(s, showDevice = true) }
     }
 }
 
@@ -371,6 +373,7 @@ fun SettingsScreen() {
                 BigButton("+  Sumar cuenta Macroled", Modifier.fillMaxWidth(), filled = false) { Nav.go(Screen.AddAccount) }
             }
         }
+        GoogleHomeCard()
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Equipo nuevo", color = C.Text, fontWeight = FontWeight.SemiBold)
@@ -395,3 +398,34 @@ fun SettingsScreen() {
 
 @Suppress("unused")
 private val unusedStroke = Stroke(1f)
+
+
+@Composable
+fun GoogleHomeCard() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var working by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val n = Casa.devices.values.count { it.id.startsWith(GHome.PREFIX) }
+    CardBox(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Google Home", color = C.Text, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (GHome.enabled) "Conectado · $n equipos (por ejemplo tus enchufes Macroled). Los temporizadores y horarios de estos equipos los dispara Casa."
+                else "Suma los equipos que tenés en Google Home, como los enchufes Macroled, sin tocar cómo están configurados.",
+                color = C.Sub, fontSize = 14.sp,
+            )
+            msg?.let { Text(it, color = C.Red, fontSize = 13.sp) }
+            BigButton(if (working) "Abriendo Google…" else if (GHome.enabled) "Volver a dar permiso" else "Conectar Google Home", Modifier.fillMaxWidth(), filled = !GHome.enabled) {
+                if (working) return@BigButton
+                working = true; msg = null
+                scope.launch {
+                    val err = GHome.requestAccess(ctx)
+                    working = false
+                    msg = err
+                    if (err == null) Casa.refresh(full = true)
+                }
+            }
+        }
+    }
+}

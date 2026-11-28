@@ -34,6 +34,8 @@ data class Schedule(
     val label: String,        // "Prender", "Apagar", "Limpiar"...
     val commands: List<Pair<String, JsonElement>>,
     val enabled: Boolean = true,
+    val at: Long = 0,          // momento exacto (temporizadores de una sola vez)
+    val temp: Boolean = false, // temporizador interno (no se muestra en la lista)
 ) {
     fun timeText() = "%02d:%02d".format(hour, minute)
     fun daysText(): String = when (days) {
@@ -48,12 +50,14 @@ data class Schedule(
         "id" to JsonPrimitive(id), "deviceId" to JsonPrimitive(deviceId), "deviceName" to JsonPrimitive(deviceName),
         "hour" to JsonPrimitive(hour), "minute" to JsonPrimitive(minute), "days" to JsonPrimitive(days),
         "label" to JsonPrimitive(label), "enabled" to JsonPrimitive(enabled),
+        "at" to JsonPrimitive(at), "temp" to JsonPrimitive(temp),
         "commands" to JsonArray(commands.map { (c, v) -> JsonObject(mapOf("code" to JsonPrimitive(c), "value" to v)) }),
     ))
 
     /** Próximo momento (ms) en que tiene que dispararse, o null si no hay. */
     fun next(now: Long = System.currentTimeMillis()): Long? {
         if (!enabled) return null
+        if (at > 0) return at.takeIf { it > now - 60_000 }
         val c = Calendar.getInstance().apply {
             timeInMillis = now
             set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -80,6 +84,8 @@ data class Schedule(
             days = o["days"]!!.jsonPrimitive.content.toInt(),
             label = o["label"]!!.jsonPrimitive.content,
             enabled = o["enabled"]?.jsonPrimitive?.content != "false",
+            at = o["at"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0,
+            temp = o["temp"]?.jsonPrimitive?.content == "true",
             commands = o["commands"]!!.jsonArray.map { val c = it.jsonObject; c["code"]!!.jsonPrimitive.content to c["value"]!! },
         )
     }
@@ -116,7 +122,33 @@ object Schedules {
 
     fun setEnabled(s: Schedule, on: Boolean) = upsert(s.copy(enabled = on))
 
-    fun forDevice(id: String) = list.filter { it.deviceId == id }
+    fun forDevice(id: String) = list.filter { it.deviceId == id && !it.temp }
+    fun visible() = list.filter { !it.temp }
+
+    /** Temporizador de una sola vez (lo usa "prender por X tiempo" en equipos de Google Home). */
+    fun addTemp(ctx: Context, deviceId: String, atMs: Long, turnOn: Boolean) {
+        init(ctx)
+        val name = Casa.devices[deviceId]?.name ?: "Equipo"
+        val c = Calendar.getInstance().apply { timeInMillis = atMs }
+        val s = Schedule(
+            id = System.currentTimeMillis(), deviceId = deviceId, deviceName = name,
+            hour = c.get(Calendar.HOUR_OF_DAY), minute = c.get(Calendar.MINUTE), days = 0,
+            label = if (turnOn) "Prender" else "Apagar", commands = listOf(GHome.SWITCH to JsonPrimitive(turnOn)),
+            at = atMs, temp = true,
+        )
+        Casa.main { upsert(s) }
+    }
+
+    fun removeTemp(ctx: Context, deviceId: String) {
+        init(ctx)
+        Casa.main { list.filter { it.temp && it.deviceId == deviceId }.forEach { remove(it) } }
+    }
+
+    /** Segundos que faltan para el temporizador interno del equipo (0 si no hay). */
+    fun tempRemaining(deviceId: String): Long {
+        val t = list.filter { it.temp && it.deviceId == deviceId && it.enabled }.minOfOrNull { it.at } ?: return 0
+        return ((t - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+    }
 
     fun canExact(ctx: Context): Boolean {
         val am = ctx.getSystemService(AlarmManager::class.java)
@@ -132,8 +164,9 @@ object Schedules {
         val am = ctx.getSystemService(AlarmManager::class.java)
         val pi = pending(ctx, s)
         val at = s.next() ?: run { am.cancel(pi); return }
-        if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        val whenMs = maxOf(at, System.currentTimeMillis() + 1000)
+        if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMs, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMs, pi)
     }
 
     private fun cancel(ctx: Context, s: Schedule) = ctx.getSystemService(AlarmManager::class.java).cancel(pending(ctx, s))
@@ -146,6 +179,16 @@ object Schedules {
         val s = all.firstOrNull { it.id == id } ?: return done()
         thread {
             var err: String? = null
+            if (s.deviceId.startsWith(GHome.PREFIX)) {
+                for (attempt in 1..3) {
+                    err = try {
+                        kotlinx.coroutines.runBlocking { GHome.apply(ctx, s.deviceId, s.commands.map { it.first to it.second }, null) }
+                        null
+                    } catch (e: Throwable) { e.message ?: "Error de Google Home" }
+                    if (err == null || attempt == 3) break
+                    Thread.sleep(attempt * 2000L)
+                }
+            } else {
             val apis = Casa.allApis(ctx)
             if (apis.isEmpty()) err = "La app no tiene sesión de Tuya"
             else {
@@ -162,9 +205,10 @@ object Schedules {
                     Thread.sleep(attempt * 2000L)
                 }
             }
+            }
             // Si era de una sola vez, se apaga; si se repite, se programa el próximo.
             if (s.days == 0) {
-                val upd = all.map { if (it.id == s.id) it.copy(enabled = false) else it }
+                val upd = if (s.temp) all.filter { it.id != s.id } else all.map { if (it.id == s.id) it.copy(enabled = false) else it }
                 Store.putString("schedules", JsonArray(upd.map { it.toJson() }).toString())
                 Casa.main { if (::app.isInitialized) { list.clear(); list.addAll(upd) } }
             } else arm(ctx, s)

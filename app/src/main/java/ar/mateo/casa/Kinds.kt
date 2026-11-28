@@ -26,7 +26,7 @@ fun Device.isOn(): Boolean = powerCodes().any { bool(it) == true }
 fun Device.countdownFor(power: String): String? {
     val n = power.substringAfterLast('_').toIntOrNull()
     val cands = if (n != null && power.startsWith("switch_") && !power.startsWith("switch_led")) listOf("countdown_$n")
-    else listOf("countdown", "countdown_1")
+    else listOf("countdown", "countdown_1", GHome.COUNTDOWN)
     return cands.firstOrNull { functions[it]?.type.equals("Integer", true) }
 }
 

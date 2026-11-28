@@ -11,33 +11,42 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.util.concurrent.Executors
 
-/** Guarda la sesión de Tuya en el celular (nunca sale del teléfono). */
+/** Guarda las sesiones (Tuya, Macroled...) en el celular. Nunca salen del teléfono. Cuenta 0 = la principal. */
 object Store {
     private lateinit var p: SharedPreferences
     fun init(ctx: Context) { if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("casa", Context.MODE_PRIVATE) }
+    private fun k(slot: Int, key: String) = if (slot == 0) key else "a${slot}_$key"
 
-    fun session(): Session? {
-        val ep = p.getString("endpoint", null) ?: return null
+    fun session(slot: Int = 0): Session? {
+        val ep = p.getString(k(slot, "endpoint"), null) ?: return null
         return Session(
-            userCode = p.getString("userCode", "")!!,
+            userCode = p.getString(k(slot, "userCode"), "")!!,
             endpoint = ep,
-            terminalId = p.getString("terminal", "")!!,
+            terminalId = p.getString(k(slot, "terminal"), "")!!,
             token = TokenInfo(
-                p.getString("access", "")!!, p.getString("refresh", "")!!,
-                p.getLong("expire", 0), p.getString("uid", "")!!,
+                p.getString(k(slot, "access"), "")!!, p.getString(k(slot, "refresh"), "")!!,
+                p.getLong(k(slot, "expire"), 0), p.getString(k(slot, "uid"), "")!!,
             ),
         )
     }
 
-    fun saveSession(s: Session) {
+    fun saveSession(s: Session, slot: Int = 0) {
         p.edit()
-            .putString("userCode", s.userCode).putString("endpoint", s.endpoint).putString("terminal", s.terminalId)
-            .putString("access", s.token.accessToken).putString("refresh", s.token.refreshToken)
-            .putLong("expire", s.token.expireAt).putString("uid", s.token.uid)
+            .putString(k(slot, "userCode"), s.userCode).putString(k(slot, "endpoint"), s.endpoint).putString(k(slot, "terminal"), s.terminalId)
+            .putString(k(slot, "access"), s.token.accessToken).putString(k(slot, "refresh"), s.token.refreshToken)
+            .putLong(k(slot, "expire"), s.token.expireAt).putString(k(slot, "uid"), s.token.uid)
             .apply()
     }
 
-    fun clearSession() { p.edit().remove("endpoint").remove("access").remove("refresh").apply() }
+    fun clearSession(slot: Int = 0) {
+        p.edit().remove(k(slot, "endpoint")).remove(k(slot, "access")).remove(k(slot, "refresh")).remove(k(slot, "label")).apply()
+    }
+
+    /** Cuentas guardadas (número de cuenta). */
+    fun slots(): List<Int> = (0..5).filter { p.getString(k(it, "endpoint"), null) != null }
+    fun freeSlot(): Int = (1..5).first { p.getString(k(it, "endpoint"), null) == null }
+    fun label(slot: Int): String = p.getString(k(slot, "label"), null) ?: if (slot == 0) "Tuya" else "Cuenta ${slot + 1}"
+    fun setLabel(slot: Int, l: String) { p.edit().putString(k(slot, "label"), l).apply() }
 
     var lastUserCode: String
         get() = p.getString("userCode", "") ?: ""
@@ -50,7 +59,7 @@ object Store {
 /** Estado de la app compartido por todas las pantallas. */
 object Casa {
     private val io = Executors.newFixedThreadPool(4)
-    private var api: TuyaApi? = null
+    private val apis = java.util.concurrent.ConcurrentHashMap<Int, TuyaApi>()
 
     val loggedIn = mutableStateOf(false)
     val loading = mutableStateOf(false)
@@ -60,73 +69,107 @@ object Casa {
     val order = mutableStateListOf<String>()
     val scenes = mutableStateListOf<Scene>()
     val busy = mutableStateMapOf<String, Boolean>()
+    val accounts = mutableStateListOf<Int>()
+
+    private fun makeApi(slot: Int, s: Session) = TuyaApi(s) { Store.saveSession(it, slot) }
+
+    private fun loadApis() {
+        for (slot in Store.slots()) if (!apis.containsKey(slot)) Store.session(slot)?.let { apis[slot] = makeApi(slot, it) }
+    }
 
     fun init(ctx: Context) {
         Store.init(ctx)
         Schedules.init(ctx)
-        val s = Store.session()
-        if (s != null && api == null) { api = TuyaApi(s) { Store.saveSession(it) }; loggedIn.value = true }
+        loadApis()
+        accounts.clear(); accounts.addAll(apis.keys.sorted())
+        loggedIn.value = apis.containsKey(0)
     }
 
-    /** Para usar fuera de la UI (horarios). */
-    fun apiOrNull(ctx: Context): TuyaApi? {
+    /** Para usar fuera de la UI (horarios): todas las cuentas. */
+    fun allApis(ctx: Context): List<TuyaApi> {
         Store.init(ctx)
-        api?.let { return it }
-        val s = Store.session() ?: return null
-        return TuyaApi(s) { Store.saveSession(it) }.also { api = it }
+        loadApis()
+        return apis.keys.sorted().mapNotNull { apis[it] }
     }
 
     fun onLogin(s: Session) {
-        Store.saveSession(s)
-        api = TuyaApi(s) { Store.saveSession(it) }
+        Store.saveSession(s, 0)
+        apis[0] = makeApi(0, s)
+        accounts.clear(); accounts.addAll(apis.keys.sorted())
         loggedIn.value = true
         refresh(full = true)
     }
 
+    /** Suma otra cuenta (por ejemplo la de Macroled). */
+    fun addAccount(s: Session, label: String) {
+        val slot = Store.freeSlot()
+        Store.saveSession(s, slot); Store.setLabel(slot, label)
+        apis[slot] = makeApi(slot, s)
+        accounts.clear(); accounts.addAll(apis.keys.sorted())
+        refresh(full = true)
+    }
+
+    fun removeAccount(slot: Int) {
+        if (slot == 0) { logout(); return }
+        Store.clearSession(slot); apis.remove(slot)
+        accounts.remove(slot)
+        devices.keys.filter { devices[it]?.account == slot }.forEach { devices.remove(it) }
+        order.removeAll { it !in devices.keys }
+        scenes.removeAll { it.account == slot }
+    }
+
     fun logout() {
-        Store.clearSession(); api = null; loggedIn.value = false
+        Store.slots().forEach { Store.clearSession(it) }
+        apis.clear(); accounts.clear(); loggedIn.value = false
         devices.clear(); order.clear(); homes.clear(); scenes.clear()
     }
 
     private fun ui(block: () -> Unit) = android.os.Handler(android.os.Looper.getMainLooper()).post(block)
 
     fun refresh(full: Boolean = false) {
-        val a = api ?: return
+        if (apis.isEmpty()) return
         if (full) loading.value = true
+        val wantScenes = full || scenes.isEmpty()
         io.execute {
-            try {
-                val hs = a.homes()
-                val list = mutableListOf<Device>()
-                val sc = mutableListOf<Scene>()
-                for (h in hs) {
-                    for (d in a.devices(h.id)) {
-                        val old = devices[d.id]
-                        val withSpecs = if (old != null && old.functions.isNotEmpty() && !full) {
-                            d.copy(functions = old.functions, statusSpecs = old.statusSpecs, room = old.room)
-                        } else {
-                            val (f, st) = try { a.specs(d.id) } catch (_: Exception) { emptyMap<String, Spec>() to emptyMap() }
-                            d.copy(functions = f, statusSpecs = st, room = a.room(d.id) ?: old?.room)
+            val hs = mutableListOf<Home>()
+            val list = mutableListOf<Device>()
+            val sc = mutableListOf<Scene>()
+            var err: Exception? = null
+            val failed = mutableSetOf<Int>()
+            for ((slot, a) in apis.entries.sortedBy { it.key }) {
+                try {
+                    val myHomes = a.homes()
+                    hs += myHomes
+                    for (h in myHomes) {
+                        for (d0 in a.devices(h.id)) {
+                            val d = d0.copy(account = slot)
+                            val old = devices[d.id]
+                            list += if (old != null && old.functions.isNotEmpty() && !full) {
+                                d.copy(functions = old.functions, statusSpecs = old.statusSpecs, room = old.room)
+                            } else {
+                                val (f, st) = try { a.specs(d.id) } catch (_: Exception) { emptyMap<String, Spec>() to emptyMap() }
+                                d.copy(functions = f, statusSpecs = st, room = a.room(d.id) ?: old?.room)
+                            }
                         }
-                        list += withSpecs
+                        if (wantScenes) sc += try { a.scenes(h.id).map { it.copy(account = slot) } } catch (_: Exception) { emptyList() }
                     }
-                    if (full || scenes.isEmpty()) sc += try { a.scenes(h.id) } catch (_: Exception) { emptyList() }
+                } catch (e: Exception) {
+                    err = e; failed += slot
+                    // conserva lo que ya se veía de esa cuenta
+                    list += devices.values.filter { it.account == slot }
                 }
-                ui {
-                    homes.clear(); homes.addAll(hs)
-                    list.forEach { if (busy[it.id] != true) devices[it.id] = it }
-                    val ids = list.map { it.id }
-                    devices.keys.filter { it !in ids }.forEach { devices.remove(it) }
-                    order.clear(); order.addAll(list.sortedWith(compareBy({ it.room ?: "~" }, { it.name })).map { it.id })
-                    if (full || scenes.isEmpty()) { scenes.clear(); scenes.addAll(sc) }
-                    error.value = null
-                    loading.value = false
-                }
-            } catch (e: Exception) {
-                ui {
-                    loading.value = false
-                    error.value = friendly(e)
-                    if (e is TuyaException && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
-                }
+            }
+            ui {
+                homes.clear(); homes.addAll(hs)
+                list.forEach { if (busy[it.id] != true) devices[it.id] = it }
+                val ids = list.map { it.id }
+                devices.keys.filter { it !in ids }.forEach { devices.remove(it) }
+                order.clear(); order.addAll(list.sortedWith(compareBy({ it.room ?: "~" }, { it.name })).map { it.id })
+                if (wantScenes) { scenes.clear(); scenes.addAll(sc) }
+                loading.value = false
+                val e = err
+                error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
+                if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
             }
         }
     }
@@ -142,7 +185,7 @@ object Casa {
 
     /** Manda una orden y actualiza la pantalla al instante (sin esperar a Tuya). */
     fun send(deviceId: String, vararg cmds: Pair<String, Any?>) {
-        val a = api ?: return
+        val a = apis[devices[deviceId]?.account ?: 0] ?: return
         devices[deviceId]?.let { d ->
             val st = d.status.toMutableMap()
             cmds.forEach { (c, v) -> st[c] = TuyaApi.toJson(v) }
@@ -161,18 +204,19 @@ object Casa {
     }
 
     fun refreshOne(deviceId: String) {
-        val a = api ?: return
+        val slot = devices[deviceId]?.account ?: 0
+        val a = apis[slot] ?: return
         io.execute {
             try {
                 val old = devices[deviceId] ?: return@execute
                 val d = a.devicesById(listOf(deviceId)) { old.homeId }.firstOrNull() ?: return@execute
-                ui { if (busy[deviceId] != true) devices[deviceId] = d.copy(functions = old.functions, statusSpecs = old.statusSpecs, room = old.room) }
+                ui { if (busy[deviceId] != true) devices[deviceId] = d.copy(functions = old.functions, statusSpecs = old.statusSpecs, room = old.room, account = slot) }
             } catch (_: Exception) {}
         }
     }
 
     fun runScene(s: Scene, done: (String?) -> Unit) {
-        val a = api ?: return
+        val a = apis[s.account] ?: return
         io.execute {
             val r = try { a.triggerScene(s.homeId, s.id); null } catch (e: Exception) { friendly(e) }
             ui { done(r) }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +58,7 @@ sealed class Screen {
     data class DeviceDetail(val id: String) : Screen()
     data class EditSchedule(val deviceId: String, val existing: Schedule?) : Screen()
     data object Settings : Screen()
+    data object AddAccount : Screen()
 }
 
 object Nav {
@@ -93,6 +95,7 @@ fun AppRoot() {
             is Screen.DeviceDetail -> DeviceScreen(s.id)
             is Screen.EditSchedule -> ScheduleEditor(s.deviceId, s.existing)
             Screen.Settings -> SettingsScreen()
+            Screen.AddAccount -> LoginScreen(adding = true)
         }
         // Actualiza el estado cada 8 s mientras la app está abierta.
         LaunchedEffect(Unit) { while (true) { delay(8000); Casa.refresh() } }
@@ -348,9 +351,26 @@ fun ExactAlarmHint() {
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Header("Ajustes", onBack = { Nav.back() })
         ExactAlarmHint()
+        CardBox(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Cuentas conectadas", color = C.Text, fontWeight = FontWeight.SemiBold)
+                Casa.accounts.forEach { slot ->
+                    val n = Casa.devices.values.count { it.account == slot }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(Store.label(slot), color = C.Text, fontSize = 15.sp)
+                            Text("$n equipos", color = C.Sub, fontSize = 13.sp)
+                        }
+                        if (slot != 0) Text("Quitar", color = C.Red, fontSize = 14.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Casa.removeAccount(slot) }.padding(8.dp))
+                    }
+                }
+                BigButton("+  Sumar cuenta Macroled", Modifier.fillMaxWidth(), filled = false) { Nav.go(Screen.AddAccount) }
+            }
+        }
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Equipo nuevo", color = C.Text, fontWeight = FontWeight.SemiBold)
@@ -368,7 +388,7 @@ fun SettingsScreen() {
                 }
             }
         }
-        BigButton("Cerrar sesión de Tuya", Modifier.fillMaxWidth(), accent = C.Red) { Casa.logout(); Nav.stack.clear(); Nav.current.value = Screen.Home }
+        BigButton("Cerrar todas las sesiones", Modifier.fillMaxWidth(), accent = C.Red) { Casa.logout(); Nav.stack.clear(); Nav.current.value = Screen.Home }
         Text("Casa v${BuildConfig.VERSION_NAME}", color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
     }
 }

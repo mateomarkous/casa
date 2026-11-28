@@ -75,9 +75,10 @@ private fun shareImage(ctx: Context, bmp: Bitmap) {
 }
 
 @Composable
-fun LoginScreen() {
+fun LoginScreen(adding: Boolean = false) {
     val ctx = LocalContext.current
-    var code by remember { mutableStateOf(Store.lastUserCode) }
+    val appName = if (adding) "Macroled" else "Tuya"
+    var code by remember { mutableStateOf(if (adding) "" else Store.lastUserCode) }
     var qr by remember { mutableStateOf<Pair<String, String>?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
@@ -92,7 +93,10 @@ fun LoginScreen() {
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 try { s = TuyaLogin.result(q.second, code); true } catch (_: Exception) { false }
             }
-            if (done && s != null) { Casa.onLogin(s!!); return@LaunchedEffect }
+            if (done && s != null) {
+                if (adding) { Casa.addAccount(s!!, appName); Nav.back() } else Casa.onLogin(s!!)
+                return@LaunchedEffect
+            }
         }
         qr = null; err = "El QR venció. Generá uno nuevo."
     }
@@ -101,19 +105,19 @@ fun LoginScreen() {
         Modifier.fillMaxSize().background(C.Bg).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        VSpace(24)
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(C.AmberDim), contentAlignment = Alignment.Center) {
+        if (adding) Header("Sumar cuenta $appName", onBack = { Nav.back() }) else VSpace(24)
+        if (!adding) Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(C.AmberDim), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Canvas(Modifier.size(34.dp)) { drawKind(Kind.LIGHT, C.Amber) }
         }
-        Title("Conectá tu casa")
+        if (!adding) Title("Conectá tu casa")
         val q = qr
         if (q == null) {
-            Text("Se hace una sola vez. La app usa tu cuenta de la app Tuya para ver y manejar tus equipos.",
+            Text(if (adding) "Así Casa también muestra los equipos de tu app Macroled, sin tocar nada de cómo están configurados." else "Se hace una sola vez. La app usa tu cuenta de la app Tuya para ver y manejar tus equipos.",
                 color = C.Sub, fontSize = 15.sp)
             CardBox(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("1. Buscá tu código de usuario", color = C.Text, fontWeight = FontWeight.SemiBold)
-                    Text("En la app Tuya: Yo → ⚙️ (arriba a la derecha) → Cuenta y seguridad → Código de usuario. Copialo.",
+                    Text("En la app $appName: Yo / Perfil → ⚙️ Configuración → Cuenta y seguridad → Código de usuario. Copialo.",
                         color = C.Sub, fontSize = 14.sp)
                 }
             }
@@ -130,7 +134,7 @@ fun LoginScreen() {
                     val r = try { Result.success(TuyaLogin.requestQr(code)) } catch (e: Exception) { Result.failure(e) }
                     Casa.main {
                         working = false
-                        r.onSuccess { Store.lastUserCode = code; qr = it }
+                        r.onSuccess { if (!adding) Store.lastUserCode = code; qr = it }
                          .onFailure { err = "No se pudo: " + (it.message ?: "revisá el código") }
                     }
                 }
@@ -139,8 +143,8 @@ fun LoginScreen() {
             val bmp = remember(q.first) { qrBitmap(q.first) }
             CardBox(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("2. Escaneá este QR con la app Tuya", color = C.Text, fontWeight = FontWeight.SemiBold)
-                    Text("Como estás en el mismo celular: tocá \"Guardar QR\". Después, en la app Tuya tocá + (arriba a la derecha) → Escanear → ícono de galería, elegí la imagen y confirmá.",
+                    Text("2. Escaneá este QR con la app $appName", color = C.Text, fontWeight = FontWeight.SemiBold)
+                    Text("Como estás en el mismo celular: tocá \"Guardar QR\". Después, en la app $appName tocá + (arriba a la derecha) → Escanear → ícono de galería, elegí la imagen y confirmá.",
                         color = C.Sub, fontSize = 14.sp)
                 }
             }
@@ -154,7 +158,7 @@ fun LoginScreen() {
                 }
                 BigButton("Enviar", Modifier.weight(1f), filled = false) { shareImage(ctx, bmp) }
             }
-            Text("Esperando que confirmes en la app Tuya…", color = C.Sub, fontSize = 14.sp,
+            Text("Esperando que confirmes en la app $appName… Si la app te da error, esa marca no permite este acceso.", color = C.Sub, fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
             BigButton("Volver", Modifier.fillMaxWidth(), filled = false) { qr = null }
         }

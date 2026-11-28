@@ -146,13 +146,19 @@ object Schedules {
         val s = all.firstOrNull { it.id == id } ?: return done()
         thread {
             var err: String? = null
-            val api = Casa.apiOrNull(ctx)
-            if (api == null) err = "La app no tiene sesión de Tuya"
+            val apis = Casa.allApis(ctx)
+            if (apis.isEmpty()) err = "La app no tiene sesión de Tuya"
             else {
                 for (attempt in 1..4) {
-                    err = try { api.send(s.deviceId, s.commands.map { it.first to it.second }); null }
-                    catch (e: Exception) { Casa.friendly(e) }
-                    if (err == null || attempt == 4) break
+                    // prueba en cada cuenta (Tuya, Macroled...) hasta que una tenga el equipo
+                    err = null
+                    var ok = false
+                    for (api in apis) {
+                        try { api.send(s.deviceId, s.commands.map { it.first to it.second }); ok = true; break }
+                        catch (e: Exception) { err = Casa.friendly(e) }
+                    }
+                    if (ok) { err = null; break }
+                    if (attempt == 4) break
                     Thread.sleep(attempt * 2000L)
                 }
             }

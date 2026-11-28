@@ -275,7 +275,7 @@ class TuyaApi(private var session: Session, private val onToken: (Session) -> Un
 // ---------- Modelos ----------
 
 data class Home(val id: String, val name: String)
-data class Scene(val id: String, val name: String, val homeId: String, val enabled: Boolean)
+data class Scene(val id: String, val name: String, val homeId: String, val enabled: Boolean, val account: Int = 0)
 
 /** Una función/estado de un equipo. values es JSON: {"range":[...]} o {"min":..,"max":..,"step":..,"scale":..,"unit":..} */
 data class Spec(val code: String, val type: String, val values: String, val name: String?) {
@@ -300,6 +300,7 @@ data class Device(
     val functions: Map<String, Spec> = emptyMap(),
     val statusSpecs: Map<String, Spec> = emptyMap(),
     val room: String? = null,
+    val account: Int = 0,
 ) {
     fun bool(code: String): Boolean? = (status[code] as? JsonPrimitive)?.booleanOrNull
     fun num(code: String): Long? = (status[code] as? JsonPrimitive)?.let { it.longOrNull ?: it.doubleOrNull?.toLong() }

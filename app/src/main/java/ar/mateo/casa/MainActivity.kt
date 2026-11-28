@@ -1,0 +1,334 @@
+package ar.mateo.casa
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+sealed class Screen {
+    data object Home : Screen()
+    data class DeviceDetail(val id: String) : Screen()
+    data class EditSchedule(val deviceId: String, val existing: Schedule?) : Screen()
+    data object Settings : Screen()
+}
+
+object Nav {
+    val stack = mutableListOf<Screen>()
+    val current = mutableStateOf<Screen>(Screen.Home)
+    fun go(s: Screen) { stack += current.value; current.value = s }
+    fun back(): Boolean { if (stack.isEmpty()) return false; current.value = stack.removeAt(stack.lastIndex); return true }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Casa.init(this)
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        setContent { CasaTheme { AppRoot() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Casa.loggedIn.value) Casa.refresh(full = Casa.devices.isEmpty())
+        Schedules.armAll(this)
+    }
+}
+
+@Composable
+fun AppRoot() {
+    val logged by Casa.loggedIn
+    Box(Modifier.fillMaxSize().background(C.Bg).statusBarsPadding().navigationBarsPadding()) {
+        if (!logged) { LoginScreen(); return@Box }
+        val screen by Nav.current
+        BackHandler(enabled = Nav.stack.isNotEmpty()) { Nav.back() }
+        when (val s = screen) {
+            Screen.Home -> HomeScreen()
+            is Screen.DeviceDetail -> DeviceScreen(s.id)
+            is Screen.EditSchedule -> ScheduleEditor(s.deviceId, s.existing)
+            Screen.Settings -> SettingsScreen()
+        }
+        // Actualiza el estado cada 8 s mientras la app está abierta.
+        LaunchedEffect(Unit) { while (true) { delay(8000); Casa.refresh() } }
+    }
+}
+
+// ---------------- Inicio ----------------
+
+@Composable
+fun HomeScreen() {
+    var tab by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).padding(horizontal = 18.dp)) {
+            when (tab) {
+                0 -> DevicesTab()
+                1 -> ScenesTab()
+                else -> SchedulesTab()
+            }
+        }
+        BottomBar(tab) { tab = it }
+    }
+}
+
+@Composable
+private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).clip(RoundedCornerShape(24.dp)).background(C.Card).padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf("Equipos", "Escenas", "Horarios").forEachIndexed { i, t ->
+            Box(
+                Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(18.dp))
+                    .background(if (i == tab) C.Card2 else Color.Transparent).clickable { onTab(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(t, color = if (i == tab) C.Amber else C.Sub, fontWeight = if (i == tab) FontWeight.SemiBold else FontWeight.Normal, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsButton() = IconCircle({ Nav.go(Screen.Settings) }) {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.minDimension
+        for (y in listOf(0.2f, 0.5f, 0.8f)) drawLine(C.Text, Offset(w * 0.1f, w * y), Offset(w * 0.9f, w * y), w * 0.1f, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun ErrorBanner() {
+    val e by Casa.error
+    e?.let {
+        Text(it, color = C.Red, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0x22FF6B6B)).padding(12.dp))
+    }
+}
+
+@Composable
+fun DevicesTab() {
+    val loading by Casa.loading
+    val homeName = Casa.homes.firstOrNull()?.name ?: "Mi casa"
+    val devs = Casa.order.mapNotNull { Casa.devices[it] }
+    val byRoom = devs.groupBy { it.room ?: "Sin habitación" }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Header(homeName, if (loading) "Cargando…" else "${devs.size} equipos") { SettingsButton() } }
+        item { ErrorBanner() }
+        if (!loading && devs.isEmpty()) item {
+            CardBox(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+                Text("No encontré equipos en tu cuenta Tuya. Si recién agregaste algo, esperá unos segundos y volvé a abrir la app.", color = C.Sub)
+            }
+        }
+        byRoom.forEach { (room, list) ->
+            item { SectionLabel(room) }
+            list.chunked(2).forEach { pair ->
+                item {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { d -> DeviceCard(d, Modifier.weight(1f)) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(20.dp)) }
+    }
+}
+
+@Composable
+fun DeviceCard(d: Device, modifier: Modifier) {
+    val k = d.kind()
+    val on = if (k == Kind.VACUUM) d.vacuumCleaning() else d.isOn()
+    val accent = accentFor(k)
+    Column(
+        modifier.clip(RoundedCornerShape(24.dp)).background(if (on) Color(0xFF1F1D18).takeIf { k != Kind.VACUUM } ?: Color(0xFF15201F) else C.Card)
+            .clickable { Nav.go(Screen.DeviceDetail(d.id)) }.padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            KindIcon(k, on)
+            Spacer(Modifier.weight(1f))
+            val pcs = d.powerCodes()
+            if (pcs.size == 1 && d.online) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(if (on) accent else C.Card2)
+                        .clickable { Casa.send(d.id, pcs[0] to !on) },
+                    contentAlignment = Alignment.Center,
+                ) { PowerGlyph(Modifier.size(16.dp), if (on) Color(0xFF1A1300) else C.Sub) }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(d.name, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(d.statusLine(), color = if (on) accent else C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun ScenesTab() {
+    val ctx = LocalContext.current
+    var running by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Header("Escenas", "Las que armaste en la app Tuya") { SettingsButton() } }
+        item { ErrorBanner() }
+        if (Casa.scenes.isEmpty()) item {
+            CardBox(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Text("No hay escenas de \"tocar para ejecutar\" en tu cuenta. Las automatizaciones con horario las podés armar en la pestaña Horarios.", color = C.Sub)
+            }
+        }
+        items(Casa.scenes, key = { it.id }) { s ->
+            CardBox(Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = {
+                running = s.id
+                Casa.runScene(s) { err ->
+                    running = null
+                    android.widget.Toast.makeText(ctx, err ?: "Listo: ${s.name}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(C.AmberDim), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.size(16.dp)) {
+                            val w = size.minDimension
+                            val p = androidx.compose.ui.graphics.Path().apply { moveTo(w * 0.2f, 0f); lineTo(w, w / 2); lineTo(w * 0.2f, w); close() }
+                            drawPath(p, C.Amber)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Text(s.name, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(if (running == s.id) "…" else "Ejecutar", color = C.Amber, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SchedulesTab() {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Header("Horarios", "Los dispara tu celular") { SettingsButton() } }
+        item { ExactAlarmHint() }
+        if (Schedules.list.isEmpty()) item {
+            CardBox(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Text("Todavía no hay horarios. Entrá a un equipo y tocá \"Agregar horario\".", color = C.Sub)
+            }
+        }
+        items(Schedules.list, key = { it.id }) { s -> ScheduleRow(s, showDevice = true) }
+    }
+}
+
+@Composable
+fun ScheduleRow(s: Schedule, showDevice: Boolean) {
+    CardBox(Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = { Nav.go(Screen.EditSchedule(s.deviceId, s)) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.timeText(), color = if (s.enabled) C.Text else C.Sub, fontSize = 30.sp, fontWeight = FontWeight.Light)
+                Text(
+                    (if (showDevice) "${s.deviceName} · " else "") + "${s.label} · ${s.daysText()}",
+                    color = C.Sub, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ToggleSwitch(s.enabled) { Schedules.setEnabled(s, it) }
+        }
+    }
+}
+
+@Composable
+fun ExactAlarmHint() {
+    val ctx = LocalContext.current
+    val pm = ctx.getSystemService(PowerManager::class.java)
+    var tick by remember { mutableIntStateOf(0) }
+    val exact = remember(tick) { Schedules.canExact(ctx) }
+    val battery = remember(tick) { pm.isIgnoringBatteryOptimizations(ctx.packageName) }
+    if (exact && battery) return
+    CardBox(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Para que los horarios se cumplan a horario", color = C.Text, fontWeight = FontWeight.SemiBold)
+            Text("Samsung a veces duerme las apps. Dale estos permisos una sola vez:", color = C.Sub, fontSize = 14.sp)
+            if (!exact) BigButton("Permitir alarmas exactas", Modifier.fillMaxWidth()) {
+                if (Build.VERSION.SDK_INT >= 31) ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName)))
+                tick++
+            }
+            if (!battery) BigButton("Sin límite de batería", Modifier.fillMaxWidth(), filled = exact) {
+                @Suppress("BatteryLife")
+                ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)))
+                tick++
+            }
+        }
+    }
+    LaunchedEffect(Unit) { while (true) { delay(2000); tick++ } }
+}
+
+// ---------------- Ajustes ----------------
+
+@Composable
+fun SettingsScreen() {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Header("Ajustes", onBack = { Nav.back() })
+        ExactAlarmHint()
+        CardBox(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Equipo nuevo", color = C.Text, fontWeight = FontWeight.SemiBold)
+                Text("Agregalo en la app Tuya (+ → Agregar dispositivo). Aparece acá solo la próxima vez que abras la app.", color = C.Sub, fontSize = 14.sp)
+                BigButton("Actualizar ahora", Modifier.fillMaxWidth(), filled = false) { Casa.refresh(full = true); Nav.back() }
+            }
+        }
+        CardBox(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Ayudar a mejorar la app", color = C.Text, fontWeight = FontWeight.SemiBold)
+                Text("Manda la lista técnica de funciones de tus equipos (sin contraseñas ni claves) para sumar lo que falte.", color = C.Sub, fontSize = 14.sp)
+                BigButton("Enviar diagnóstico", Modifier.fillMaxWidth(), filled = false) {
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, Casa.diagnostic()), "Enviar diagnóstico"))
+                }
+            }
+        }
+        BigButton("Cerrar sesión de Tuya", Modifier.fillMaxWidth(), accent = C.Red) { Casa.logout(); Nav.stack.clear(); Nav.current.value = Screen.Home }
+        Text("Casa v${BuildConfig.VERSION_NAME}", color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+@Suppress("unused")
+private val unusedStroke = Stroke(1f)

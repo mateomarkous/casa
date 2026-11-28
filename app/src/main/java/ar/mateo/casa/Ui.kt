@@ -63,25 +63,25 @@ object C {
     val Text get() = if (d) Color(0xFFF5F5F7) else Color(0xFF111114)
     val Sub get() = if (d) Color(0xFF8E8E96) else Color(0xFF6E6E78)
     /** Color de "prendido": blanco en oscuro, casi negro en claro. */
-    val Amber get() = Text
-    val AmberDim get() = if (d) Color(0x1AFFFFFF) else Color(0x14000000)
-    val OnAccent get() = if (d) Color(0xFF0A0A0B) else Color(0xFFFFFFFF)
-    val OnAccentSub get() = if (d) Color(0xFF6B6B73) else Color(0xFFB5B5BE)
-    val OffAccent get() = if (d) Color(0xFFE6E8EC) else Color(0xFF3A3A40)
-    val Teal get() = if (d) Color(0xFF9DB4FF) else Color(0xFF4A63E0)
-    val TealDim get() = if (d) Color(0x269DB4FF) else Color(0x1F4A63E0)
+    val Amber get() = if (d) Color(0xFF4F86FF) else Color(0xFF2F6BFF)
+    val AmberDim get() = if (d) Color(0x334F86FF) else Color(0x1F2F6BFF)
+    val OnAccent get() = Color(0xFFFFFFFF)
+    val OnAccentSub get() = Color(0xCCFFFFFF)
+    val OffAccent get() = if (d) Color(0xFF3A3A40) else Color(0xFF6E6E78)
+    val Teal get() = if (d) Color(0xFF8B7BFF) else Color(0xFF6A55F0)
+    val TealDim get() = if (d) Color(0x338B7BFF) else Color(0x1F6A55F0)
     val Red get() = if (d) Color(0xFFFF6B6B) else Color(0xFFE5484D)
     val Bar get() = if (d) Color(0xFF18181B) else Color(0xFFFFFFFF)
     val Shadow get() = if (d) Color.Black else Color(0x55000000)
     // Tarjeta prendida: invertida respecto del fondo
-    val InvTop get() = if (d) Color(0xFFFAFAFB) else Color(0xFF26262B)
-    val InvBottom get() = if (d) Color(0xFFE4E4E9) else Color(0xFF111114)
-    val InvText get() = if (d) Color(0xFF0E0E10) else Color(0xFFF5F5F7)
-    val InvSub get() = if (d) Color(0xFF5E5E66) else Color(0xFFA0A0AA)
-    val InvIconBg get() = if (d) Color(0xFF0A0A0B) else Color(0xFFF5F5F7)
-    val InvIcon get() = if (d) Color.White else Color(0xFF111114)
-    val VacTop get() = if (d) Color(0xFFE6ECFF) else Color(0xFF3B54D0)
-    val VacBottom get() = if (d) Color(0xFFC9D5FF) else Color(0xFF2B40B0)
+    val InvTop get() = if (d) Color(0xFF5C8EFF) else Color(0xFF4A82FF)
+    val InvBottom get() = if (d) Color(0xFF2D5DE8) else Color(0xFF2558E8)
+    val InvText get() = Color(0xFFFFFFFF)
+    val InvSub get() = Color(0xCCFFFFFF)
+    val InvIconBg get() = Color(0x33FFFFFF)
+    val InvIcon get() = Color.White
+    val VacTop get() = Color(0xFF9282FF)
+    val VacBottom get() = Color(0xFF5A45E6)
 }
 
 @Composable

@@ -150,7 +150,7 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
     ) {
         listOf("Inicio", "Escenas", "Horarios").forEachIndexed { i, t ->
             val sel = i == tab
-            val bg by androidx.compose.animation.animateColorAsState(if (sel) C.Text else Color.Transparent, label = "tab")
+            val bg by androidx.compose.animation.animateColorAsState(if (sel) C.Amber else Color.Transparent, label = "tab")
             Box(
                 Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable { onTab(i) },
                 contentAlignment = Alignment.Center,
@@ -380,7 +380,7 @@ fun SettingsScreen() {
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Apariencia", color = C.Text, fontWeight = FontWeight.SemiBold)
-                Segmented(listOf("system" to "Automático", "light" to "Claro", "dark" to "Oscuro"), ThemeState.mode, C.Text) { ThemeState.set(it) }
+                Segmented(listOf("system" to "Automático", "light" to "Claro", "dark" to "Oscuro"), ThemeState.mode, C.Amber) { ThemeState.set(it) }
                 Text("Automático sigue el modo del celular.", color = C.Sub, fontSize = 13.sp)
             }
         }

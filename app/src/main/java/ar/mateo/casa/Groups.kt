@@ -437,7 +437,7 @@ fun HomeDevices(onSettings: () -> Unit) {
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
                     .shadow(24.dp, RoundedCornerShape(26.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
-                    .clip(RoundedCornerShape(26.dp)).background(C.Text).clickable { askNew = true }
+                    .clip(RoundedCornerShape(26.dp)).background(C.Amber).clickable { askNew = true }
                     .padding(horizontal = 22.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -481,6 +481,10 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
                 Spacer(Modifier.height(6.dp))
                 Text(hello, color = C.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
             }
+            RoundIcon({ ThemeState.set(if (ThemeState.dark) "light" else "dark") }) {
+                Canvas(Modifier.size(20.dp)) { if (ThemeState.dark) drawMoon(C.Text) else drawSun(C.Text) }
+            }
+            Spacer(Modifier.width(10.dp))
             RoundIcon(onSettings) {
                 Canvas(Modifier.size(18.dp)) {
                     val w = size.minDimension
@@ -506,7 +510,7 @@ private fun EditHeader(onNewFolder: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Ordená tu casa", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("Listo", color = C.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.shadow(10.dp, RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(C.Text)
+                modifier = Modifier.shadow(10.dp, RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(C.Amber)
                     .clickable { HomeUi.stop() }.padding(horizontal = 20.dp, vertical = 10.dp))
         }
         Spacer(Modifier.height(10.dp))
@@ -536,7 +540,7 @@ private fun RoundIcon(onClick: () -> Unit, content: @Composable () -> Unit) {
 
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) C.Text else C.Card, label = "chip")
+    val bg by animateColorAsState(if (selected) C.Amber else C.Card, label = "chip")
     Box(
         Modifier.height(40.dp).shadow(if (selected) 8.dp else 4.dp, RoundedCornerShape(50), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
@@ -584,7 +588,7 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
             Spacer(Modifier.height(16.dp))
             val p by animateFloatAsState(onN.toFloat() / sw.size, label = "heroP")
             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(C.Card2)) {
-                Box(Modifier.fillMaxWidth(p).height(4.dp).clip(RoundedCornerShape(50)).background(C.Text))
+                Box(Modifier.fillMaxWidth(p).height(4.dp).clip(RoundedCornerShape(50)).background(C.Amber))
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -608,7 +612,7 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
 private fun HeroButton(text: String, light: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(52.dp).shadow(if (light) 12.dp else 0.dp, RoundedCornerShape(18.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
-            .clip(RoundedCornerShape(18.dp)).background(if (light) C.Text else C.Card2).clickable(onClick = onClick),
+            .clip(RoundedCornerShape(18.dp)).background(if (light) C.Amber else C.Card2).clickable(onClick = onClick),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         PowerGlyph(Modifier.size(15.dp), if (light) C.OnAccent else C.Text)
@@ -629,28 +633,28 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
     val vac = it.kind == Kind.VACUUM
     val top by animateColorAsState(if (on) (if (vac) C.VacTop else C.InvTop) else C.CardTop, label = "t1")
     val bottom by animateColorAsState(if (on) (if (vac) C.VacBottom else C.InvBottom) else C.Card, label = "t2")
-    val txt = if (on) (if (vac && !ThemeState.dark) Color.White else C.InvText) else C.Text
-    val sub = if (on) (if (vac && !ThemeState.dark) Color(0xCCFFFFFF) else C.InvSub) else C.Sub
+    val txt = if (on) C.InvText else C.Text
+    val sub = if (on) C.InvSub else C.Sub
     Column(
         modifier
             .shadow(if (on) 20.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(tileShape())
             .background(Brush.verticalGradient(listOf(top, bottom)))
-            .let { m -> if (highlight || selected) m.border(2.dp, if (on) C.Teal else C.Text, tileShape()) else m }
+            .let { m -> if (highlight || selected) m.border(2.dp, if (on) Color.White else C.Amber, tileShape()) else m }
             .clickable(onClick = onClick)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) C.InvIconBg else C.Card2), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(22.dp)) { drawKind(it.kind, if (on) (if (vac) C.Teal else C.InvIcon) else C.Sub) }
+                Canvas(Modifier.size(22.dp)) { drawKind(it.kind, if (on) C.InvIcon else C.Sub) }
             }
             Spacer(Modifier.weight(1f))
             if (editing) {
                 Box(
-                    Modifier.size(26.dp).clip(CircleShape).background(if (selected) C.Text else Color.Transparent)
-                        .border(1.5.dp, if (selected) C.Text else sub, CircleShape),
+                    Modifier.size(26.dp).clip(CircleShape).background(if (selected) (if (on) Color.White else C.Amber) else Color.Transparent)
+                        .border(1.5.dp, if (selected) (if (on) Color.White else C.Amber) else sub, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { if (selected) CheckGlyph(C.OnAccent) }
+                ) { if (selected) CheckGlyph(if (on) C.Amber else C.OnAccent) }
             } else {
                 Box(
                     Modifier.size(32.dp).clip(CircleShape).background(sub.copy(alpha = 0.12f))
@@ -690,7 +694,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
             .shadow(if (highlight) 22.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(tileShape())
             .background(Brush.verticalGradient(listOf(C.CardTop, C.Card)))
-            .let { m -> if (highlight) m.border(2.dp, C.Text, tileShape()) else m.border(1.dp, C.Line, tileShape()) }
+            .let { m -> if (highlight) m.border(2.dp, C.Amber, tileShape()) else m.border(1.dp, C.Line, tileShape()) }
             .clickable(onClick = onClick)
             .padding(16.dp),
     ) {
@@ -702,7 +706,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
                         val it = items.getOrNull(r * 2 + c)
                         Box(
                             Modifier.size(24.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (it == null) C.Card2.copy(alpha = 0.5f) else if (it.on) C.Text else C.Card2),
+                                .background(if (it == null) C.Card2.copy(alpha = 0.5f) else if (it.on) C.Amber else C.Card2),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (it != null) Canvas(Modifier.size(12.dp)) { drawKind(it.kind, if (it.on) C.OnAccent else C.Sub) }
@@ -713,7 +717,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
             Spacer(Modifier.weight(1f))
             if (!editing && sw.isNotEmpty()) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) C.Text else C.Card2)
+                    Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) C.Amber else C.Card2)
                         .clickable { setItems(sw, onN == 0) },
                     contentAlignment = Alignment.Center,
                 ) { PowerGlyph(Modifier.size(14.dp), if (onN > 0) C.OnAccent else C.Sub) }
@@ -748,7 +752,7 @@ fun FolderScreen(id: String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Header(f.name, if (editing) "Arrastrá para ordenar" else null, onBack = { Nav.back() }) {
             Text(if (editing) "Listo" else "Editar", color = if (editing) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (editing) C.Text else C.Card)
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (editing) C.Amber else C.Card)
                     .clickable { editing = !editing }.padding(horizontal = 16.dp, vertical = 9.dp))
         }
         if (!editing) GroupHero(f.name, items, confirm = false) else Spacer(Modifier.height(14.dp))
@@ -830,8 +834,8 @@ fun FolderAddScreen(id: String) {
                         Text(extra, color = C.Sub, fontSize = 13.sp, maxLines = 1)
                     }
                     Box(
-                        Modifier.size(26.dp).clip(CircleShape).background(if (on) C.Text else Color.Transparent)
-                            .border(1.5.dp, if (on) C.Text else C.Line, CircleShape),
+                        Modifier.size(26.dp).clip(CircleShape).background(if (on) C.Amber else Color.Transparent)
+                            .border(1.5.dp, if (on) C.Amber else C.Line, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) { if (on) CheckGlyph(C.OnAccent) }
                 }
@@ -873,4 +877,27 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (S
         confirmButton = { TextButton({ if (name.isNotBlank()) onDone(name.trim()) }) { Text("Listo", color = C.Text) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancelar", color = C.Sub) } },
     )
+}
+
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMoon(color: Color) {
+    val w = size.minDimension
+    val p = androidx.compose.ui.graphics.Path().apply {
+        addOval(androidx.compose.ui.geometry.Rect(Offset(w / 2, w / 2), w * 0.42f))
+    }
+    val cut = androidx.compose.ui.graphics.Path().apply {
+        addOval(androidx.compose.ui.geometry.Rect(Offset(w * 0.72f, w * 0.3f), w * 0.36f))
+    }
+    drawPath(androidx.compose.ui.graphics.Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, p, cut), color)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSun(color: Color) {
+    val w = size.minDimension
+    val c = Offset(w / 2, w / 2)
+    drawCircle(color, w * 0.2f, c)
+    for (i in 0 until 8) {
+        val a = Math.toRadians(i * 45.0)
+        val dx = kotlin.math.cos(a).toFloat(); val dy = kotlin.math.sin(a).toFloat()
+        drawLine(color, c + Offset(dx, dy) * (w * 0.32f), c + Offset(dx, dy) * (w * 0.46f), w * 0.08f, StrokeCap.Round)
+    }
 }

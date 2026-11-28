@@ -40,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -385,26 +388,82 @@ private fun ConsumableRow(d: Device, c: Consumable) {
 @Composable
 private fun ManualPad(d: Device, spec: Spec) {
     val r = spec.range
-    fun cmd(v: String) { if (v in r) Casa.send(d.id, "direction_control" to v) }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(230.dp).clip(CircleShape).background(C.Card2), contentAlignment = Alignment.Center) {
-            PadButton("▲", Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { cmd("forward") }
-            PadButton("◀", Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { cmd("turn_left") }
-            PadButton("▶", Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { cmd("turn_right") }
-            if ("backward" in r) PadButton("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) { cmd("backward") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var ready by remember { mutableStateOf(false) }
+    var preparing by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    val st = (d.str("status") ?: "").lowercase()
+    val manualMode = d.functions["mode"]?.range?.firstOrNull { "manual" in it.lowercase() || "remote" in it.lowercase() }
+    val alreadyManual = ready || "manual" in st || "remote" in st || st.startsWith("pause") || d.str("mode") == manualMode
+
+    /** Deja la aspiradora quieta y lista para manejarla (si hace falta: arrancar y pausar). */
+    suspend fun prepare() {
+        if (alreadyManual) { ready = true; return }
+        preparing = true
+        if (manualMode != null) {
+            Casa.send(d.id, "mode" to manualMode)
+            kotlinx.coroutines.delay(1200)
+        } else {
+            d.vacuumStartCode()?.let { Casa.send(d.id, it to true) }
+            kotlinx.coroutines.delay(1800)
+            when {
+                d.can("pause") -> Casa.send(d.id, "pause" to true)
+                d.vacuumStartCode() != null -> Casa.send(d.id, d.vacuumStartCode()!! to false)
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+        ready = true; preparing = false
+    }
+
+    fun go(v: String) { if (v in r) Casa.send(d.id, "direction_control" to v) }
+    fun stop() {
+        if ("stop" !in r) return
+        Casa.send(d.id, "direction_control" to "stop")
+        // otra vez un rato después, por si la orden de moverse llegó tarde
+        scope.launch { kotlinx.coroutines.delay(450); if (!holding) Casa.send(d.id, "direction_control" to "stop") }
+    }
+
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            if (preparing) "Preparando la aspiradora…" else "Mantené apretada una flecha para moverla. Al soltar, frena.",
+            color = C.Sub, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 14.dp),
+        )
+        Box(Modifier.size(240.dp).clip(CircleShape).background(C.Card2), contentAlignment = Alignment.Center) {
+            HoldButton("▲", Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { down ->
+                if (down) { holding = true; scope.launch { prepare(); if (holding) { go("forward") } } } else { holding = false; stop() }
+            }
+            HoldButton("◀", Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { down ->
+                if (down) { holding = true; scope.launch { prepare(); if (holding) { go("turn_left") } } } else { holding = false; stop() }
+            }
+            HoldButton("▶", Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { down ->
+                if (down) { holding = true; scope.launch { prepare(); if (holding) { go("turn_right") } } } else { holding = false; stop() }
+            }
+            HoldButton("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) { down ->
+                if (down) { holding = true; scope.launch { prepare(); if (holding) { if ("backward" in r) go("backward") } } } else { holding = false; stop() }
+            }
             Box(
-                Modifier.size(78.dp).clip(CircleShape).background(C.Teal).clickable { cmd("stop") },
+                Modifier.size(78.dp).clip(CircleShape).background(C.Teal).clickable { stop() },
                 contentAlignment = Alignment.Center,
             ) { Text("PARAR", color = C.OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
 
+/** Botón que avisa cuando lo apretás (true) y cuando lo soltás (false). */
 @Composable
-private fun PadButton(t: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.size(60.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(t, color = C.Text, fontSize = 24.sp)
-    }
+private fun HoldButton(t: String, modifier: Modifier, onHold: (Boolean) -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    Box(
+        modifier.size(64.dp).clip(CircleShape).background(if (pressed) C.TealDim else Color.Transparent)
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    pressed = true; onHold(true)
+                    tryAwaitRelease()
+                    pressed = false; onHold(false)
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) { Text(t, color = if (pressed) C.Teal else C.Text, fontSize = 24.sp) }
 }
 
 // ---------- Resto de funciones (automático según el equipo) ----------
@@ -475,19 +534,23 @@ enum class Job(val title: String, val sub: String) {
     SWEEP("Aspirar", "Sin agua"), BOTH("Aspirar y trapear", "Con agua"), MOP("Trapear", "Solo mopa")
 }
 
-private val OFF_VALUES = setOf("closed", "close", "off", "none", "no")
+private val OFF_VALUES = setOf("closed", "close", "off", "none", "no", "0", "no_water", "stop", "shut")
 private fun isOff(v: String?) = v != null && v.lowercase() in OFF_VALUES
 
 /** Código propio del equipo para elegir aspirar/trapear, si lo tiene. */
-private fun Device.jobCode(): String? = listOf("clean_mode", "work_mode", "mode_switch", "sweep_mop_mode", "sweep_mode", "clean_type")
-    .firstOrNull { c -> functions[c]?.takeIf { it.type.equals("Enum", true) }?.range?.any { "mop" in it.lowercase() } == true }
+private fun Device.jobCode(): String? {
+    fun ok(c: String) = functions[c]?.takeIf { it.type.equals("Enum", true) }?.range
+        ?.let { r -> r.mapNotNull { jobOf(it) }.distinct().size >= 2 } == true
+    val pref = listOf("clean_mode", "work_mode", "mode_switch", "sweep_mop_mode", "sweep_mode", "clean_type", "mop_mode", "mode")
+    return pref.firstOrNull { ok(it) } ?: functions.keys.firstOrNull { ok(it) }
+}
 
 private fun jobOf(value: String): Job? {
     val v = value.lowercase()
     return when {
-        "mop" in v && ("sweep" in v || "and" in v || "both" in v || "vac" in v) -> Job.BOTH
-        "mop" in v -> Job.MOP
-        "sweep" in v || "vac" in v || "suck" in v -> Job.SWEEP
+        "both" in v || ("mop" in v && ("sweep" in v || "and" in v || "vac" in v || "suck" in v)) -> Job.BOTH
+        "mop" in v || "wash" in v || "wet" in v -> Job.MOP
+        "sweep" in v || "vac" in v || "suck" in v || "dust" in v -> Job.SWEEP
         else -> null
     }
 }
@@ -546,9 +609,23 @@ private fun JobPanel(d: Device) {
     val jobs = d.jobs()
     val water = d.waterOn()
     val suc = d.suctionOn()
-    if (jobs.isEmpty() && water.isEmpty() && suc.isEmpty()) return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val job = d.currentJob()
     SectionLabel("Qué querés que haga")
+    if (jobs.size < 2) {
+        CardBox(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Aspirar, trapear o ambas", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Tu aspiradora guarda esta opción con un nombre que no reconozco. Mandame sus datos y la sumo.",
+                    color = C.Sub, fontSize = 14.sp)
+                BigButton("Enviar datos de la aspiradora", Modifier.fillMaxWidth(), filled = true) {
+                    ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, Casa.diagnostic()), "Enviar datos"))
+                }
+            }
+        }
+    }
+    if (jobs.isEmpty() && water.isEmpty() && suc.isEmpty()) return
     if (jobs.size > 1) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             jobs.forEach { j ->

@@ -42,6 +42,14 @@ jobs:
             git commit -m "Clave de firma de la app"
             git push
           fi
+      - name: SDK de Google Home
+        run: |
+          curl -sSfL -o /tmp/homesdk.zip https://storage.googleapis.com/home_sdk_android/home.android.sdk_1_12_0.zip
+          mkdir -p /tmp/homesdk && unzip -q /tmp/homesdk.zip -d /tmp/homesdk
+          C=$(find /tmp/homesdk -maxdepth 5 -type d -name com | head -1)
+          echo "com dir: $C"
+          mkdir -p ~/.m2/repository && cp -r "$C" ~/.m2/repository/
+          find ~/.m2/repository/com/google/android/gms -maxdepth 2 | head -40
       - name: Compilar
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - run: cp app/build/outputs/apk/release/app-release.apk Casa.apk

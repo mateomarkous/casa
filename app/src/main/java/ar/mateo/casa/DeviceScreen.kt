@@ -133,16 +133,16 @@ private fun SwitchKey(d: Device, code: String, name: String, modifier: Modifier,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            BulbGlyph(Modifier.size(34.dp), if (on) Color(0xFF1A1300) else C.Sub)
+            BulbGlyph(Modifier.size(34.dp), if (on) Color(0xFF0A0A0B) else C.Sub)
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRename), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(15.dp)) { drawPencil(if (on) Color(0xFF3A2A00) else C.Sub) }
+                Canvas(Modifier.size(15.dp)) { drawPencil(if (on) Color(0xFF6B6B73) else C.Sub) }
             }
         }
         Column {
-            Text(name, color = if (on) Color(0xFF1A1300) else C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+            Text(name, color = if (on) Color(0xFF0A0A0B) else C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (on) "Prendida" else "Apagada", color = if (on) Color(0xFF3A2A00) else C.Sub, fontSize = 14.sp)
+            Text(if (on) "Prendida" else "Apagada", color = if (on) Color(0xFF6B6B73) else C.Sub, fontSize = 14.sp)
         }
     }
 }
@@ -410,7 +410,7 @@ private fun ManualPad(d: Device, spec: Spec) {
             Box(
                 Modifier.size(78.dp).clip(CircleShape).background(C.Teal).clickable { cmd("stop") },
                 contentAlignment = Alignment.Center,
-            ) { Text("PARAR", color = Color(0xFF0F1A19), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            ) { Text("PARAR", color = Color(0xFF0A0A0B), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

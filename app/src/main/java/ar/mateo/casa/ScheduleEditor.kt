@@ -103,7 +103,7 @@ fun ScheduleEditor(deviceId: String, existing: Schedule?) {
                     Modifier.size(42.dp).clip(CircleShape).background(if (sel) accent else C.Card)
                         .clickable { days = days xor (1 shl i) },
                     contentAlignment = Alignment.Center,
-                ) { Text(t, color = if (sel) Color(0xFF1A1300) else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                ) { Text(t, color = if (sel) Color(0xFF0A0A0B) else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
         FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

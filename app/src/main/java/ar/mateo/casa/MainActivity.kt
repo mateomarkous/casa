@@ -206,7 +206,7 @@ private fun QuickCard(title: String, sub: String, highlight: Boolean, modifier: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(38.dp).clip(CircleShape).background(if (highlight) C.Amber else C.Card2), contentAlignment = Alignment.Center) {
-            PowerGlyph(Modifier.size(15.dp), if (highlight) Color(0xFF1A1300) else C.Text)
+            PowerGlyph(Modifier.size(15.dp), if (highlight) Color(0xFF0A0A0B) else C.Text)
         }
         Spacer(Modifier.width(10.dp))
         Column {
@@ -229,7 +229,7 @@ fun DeviceCard(d: Device, modifier: Modifier) {
     val on = if (k == Kind.VACUUM) d.vacuumCleaning() else d.isOn()
     val accent = accentFor(k)
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).background(if (on) Color(0xFF1F1D18).takeIf { k != Kind.VACUUM } ?: Color(0xFF15201F) else C.Card)
+        modifier.clip(RoundedCornerShape(24.dp)).background(if (on) Color(0xFF232326).takeIf { k != Kind.VACUUM } ?: Color(0xFF1B1E2A) else C.Card)
             .clickable { Nav.go(Screen.DeviceDetail(d.id)) }.padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -241,7 +241,7 @@ fun DeviceCard(d: Device, modifier: Modifier) {
                     Modifier.size(40.dp).clip(CircleShape).background(if (on) accent else C.Card2)
                         .clickable { Casa.send(d.id, *pcs.map { it to !on }.toTypedArray()) },
                     contentAlignment = Alignment.Center,
-                ) { PowerGlyph(Modifier.size(16.dp), if (on) Color(0xFF1A1300) else C.Sub) }
+                ) { PowerGlyph(Modifier.size(16.dp), if (on) Color(0xFF0A0A0B) else C.Sub) }
             }
         }
         Spacer(Modifier.height(18.dp))

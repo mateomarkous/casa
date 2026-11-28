@@ -44,24 +44,54 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Tema: "system", "light" o "dark". */
+object ThemeState {
+    var mode by androidx.compose.runtime.mutableStateOf("system")
+    var systemDark by androidx.compose.runtime.mutableStateOf(true)
+    val dark: Boolean get() = when (mode) { "light" -> false; "dark" -> true; else -> systemDark }
+    fun load() { mode = Store.getString("theme") ?: "system" }
+    fun set(m: String) { mode = m; Store.putString("theme", m) }
+}
+
 object C {
-    val Bg = Color(0xFF0A0A0B)
-    val Card = Color(0xFF151517)
-    val Card2 = Color(0xFF202024)
-    val Line = Color(0xFF2A2A2F)
-    val Text = Color(0xFFF5F5F7)
-    val Sub = Color(0xFF8E8E96)
-    val Amber = Color(0xFFF5F5F7)
-    val AmberDim = Color(0x1AFFFFFF)
-    val Teal = Color(0xFF9DB4FF)
-    val TealDim = Color(0x269DB4FF)
-    val Red = Color(0xFFFF6B6B)
+    private val d get() = ThemeState.dark
+    val Bg get() = if (d) Color(0xFF0A0A0B) else Color(0xFFF3F3F6)
+    val Card get() = if (d) Color(0xFF151517) else Color(0xFFFFFFFF)
+    val CardTop get() = if (d) Color(0xFF1B1B1E) else Color(0xFFFFFFFF)
+    val Card2 get() = if (d) Color(0xFF202024) else Color(0xFFEDEDF1)
+    val Line get() = if (d) Color(0xFF2A2A2F) else Color(0xFFDCDCE3)
+    val Text get() = if (d) Color(0xFFF5F5F7) else Color(0xFF111114)
+    val Sub get() = if (d) Color(0xFF8E8E96) else Color(0xFF6E6E78)
+    /** Color de "prendido": blanco en oscuro, casi negro en claro. */
+    val Amber get() = Text
+    val AmberDim get() = if (d) Color(0x1AFFFFFF) else Color(0x14000000)
+    val OnAccent get() = if (d) Color(0xFF0A0A0B) else Color(0xFFFFFFFF)
+    val OnAccentSub get() = if (d) Color(0xFF6B6B73) else Color(0xFFB5B5BE)
+    val OffAccent get() = if (d) Color(0xFFE6E8EC) else Color(0xFF3A3A40)
+    val Teal get() = if (d) Color(0xFF9DB4FF) else Color(0xFF4A63E0)
+    val TealDim get() = if (d) Color(0x269DB4FF) else Color(0x1F4A63E0)
+    val Red get() = if (d) Color(0xFFFF6B6B) else Color(0xFFE5484D)
+    val Bar get() = if (d) Color(0xFF18181B) else Color(0xFFFFFFFF)
+    val Shadow get() = if (d) Color.Black else Color(0x55000000)
+    // Tarjeta prendida: invertida respecto del fondo
+    val InvTop get() = if (d) Color(0xFFFAFAFB) else Color(0xFF26262B)
+    val InvBottom get() = if (d) Color(0xFFE4E4E9) else Color(0xFF111114)
+    val InvText get() = if (d) Color(0xFF0E0E10) else Color(0xFFF5F5F7)
+    val InvSub get() = if (d) Color(0xFF5E5E66) else Color(0xFFA0A0AA)
+    val InvIconBg get() = if (d) Color(0xFF0A0A0B) else Color(0xFFF5F5F7)
+    val InvIcon get() = if (d) Color.White else Color(0xFF111114)
+    val VacTop get() = if (d) Color(0xFFE6ECFF) else Color(0xFF3B54D0)
+    val VacBottom get() = if (d) Color(0xFFC9D5FF) else Color(0xFF2B40B0)
 }
 
 @Composable
 fun CasaTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = darkColorScheme(
-        primary = C.Amber, onPrimary = Color(0xFF0A0A0B), secondary = C.Teal,
+    colorScheme = if (!ThemeState.dark) androidx.compose.material3.lightColorScheme(
+        primary = C.Amber, onPrimary = C.OnAccent, secondary = C.Teal,
+        background = C.Bg, surface = C.Card, surfaceVariant = C.Card2, onSurface = C.Text, onSurfaceVariant = C.Sub,
+        outline = C.Line, error = C.Red,
+    ) else darkColorScheme(
+        primary = C.Amber, onPrimary = C.OnAccent, secondary = C.Teal,
         background = C.Bg, surface = C.Card, surfaceVariant = C.Card2, onSurface = C.Text, onSurfaceVariant = C.Sub,
         outline = C.Line, error = C.Red,
     ),
@@ -84,9 +114,9 @@ fun SectionLabel(text: String) =
 fun CardBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Box(
         modifier
-            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(RoundedCornerShape(24.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF1B1B1E), C.Card)))
+            .background(Brush.verticalGradient(listOf(C.CardTop, C.Card)))
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             .padding(20.dp)
     ) { content() }
@@ -100,7 +130,7 @@ fun Pill(text: String, selected: Boolean, accent: Color = C.Amber, modifier: Mod
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Color(0xFF0A0A0B) else C.Text, fontSize = 14.sp,
+        Text(text, color = if (selected) C.OnAccent else C.Text, fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
     }
 }
@@ -113,7 +143,7 @@ fun BigButton(text: String, modifier: Modifier = Modifier, accent: Color = C.Amb
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (filled) Color(0xFF0A0A0B) else C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        Text(text, color = if (filled) C.OnAccent else C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
@@ -136,7 +166,7 @@ fun PowerOrb(on: Boolean, size: Dp, accent: Color = C.Amber, enabled: Boolean = 
                 .clickable(enabled = enabled, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            PowerGlyph(Modifier.size(size * 0.22f), if (on) Color(0xFF0A0A0B) else C.Sub)
+            PowerGlyph(Modifier.size(size * 0.22f), if (on) C.OnAccent else C.Sub)
         }
     }
 }
@@ -199,7 +229,7 @@ fun ToggleSwitch(on: Boolean, accent: Color = C.Amber, onChange: (Boolean) -> Un
         Modifier.width(52.dp).height(30.dp).clip(RoundedCornerShape(50))
             .background(if (on) accent else C.Card2).clickable { onChange(!on) }.padding(3.dp)
     ) {
-        Box(Modifier.padding(start = (22 * x).dp).size(24.dp).clip(CircleShape).background(if (on) Color(0xFF0A0A0B) else C.Sub))
+        Box(Modifier.padding(start = (22 * x).dp).size(24.dp).clip(CircleShape).background(if (on) C.OnAccent else C.Sub))
     }
 }
 
@@ -271,7 +301,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String?, accent: Co
                 Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).background(bg).clickable { onSelect(value) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text, color = if (sel) Color(0xFF0F1A19) else C.Text, fontSize = 14.sp,
+                Text(text, color = if (sel) C.OnAccent else C.Text, fontSize = 14.sp,
                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -312,7 +342,7 @@ fun RoundAction(text: String, label: String, filled: Boolean, accent: Color = C.
             Modifier.size(76.dp).clip(CircleShape).background(if (filled) accent else C.Card2)
                 .border(1.dp, if (filled) accent else C.Line, CircleShape).clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
-        ) { Text(text, color = if (filled) Color(0xFF0A0A0B) else C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        ) { Text(text, color = if (filled) C.OnAccent else C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         Text(label, color = C.Sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }

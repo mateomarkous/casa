@@ -1,15 +1,25 @@
 package ar.mateo.casa
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,21 +27,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,11 +63,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -56,6 +82,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Calendar
+import kotlin.math.roundToInt
 
 // ---------------- Modelo ----------------
 
@@ -88,42 +115,6 @@ fun allItems(): List<Item> = Casa.order.mapNotNull { Casa.devices[it] }.flatMap 
     }
 }
 
-data class Group(val id: String, val name: String, val items: List<String>)
-
-object Groups {
-    val list = mutableStateListOf<Group>()
-    private var loaded = false
-
-    fun load() {
-        if (loaded) return
-        loaded = true
-        val raw = Store.getString("groups") ?: return
-        try {
-            Json.parseToJsonElement(raw).jsonArray.forEach { e ->
-                val o = e.jsonObject
-                list += Group(o["id"]!!.jsonPrimitive.content, o["name"]!!.jsonPrimitive.content,
-                    o["items"]!!.jsonArray.map { it.jsonPrimitive.content })
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun save() {
-        Store.putString("groups", JsonArray(list.map {
-            JsonObject(mapOf("id" to JsonPrimitive(it.id), "name" to JsonPrimitive(it.name),
-                "items" to JsonArray(it.items.map { k -> JsonPrimitive(k) })))
-        }).toString())
-    }
-
-    fun upsert(g: Group) {
-        val i = list.indexOfFirst { it.id == g.id }
-        if (i >= 0) list[i] = g else list += g
-        save()
-    }
-
-    fun remove(id: String) { list.removeAll { it.id == id }; save() }
-    fun get(id: String) = list.firstOrNull { it.id == id }
-}
-
 fun kindPlural(k: Kind) = when (k) {
     Kind.LIGHT -> "Luces"; Kind.PLUG -> "Enchufes"; Kind.SWITCH -> "Llaves"; Kind.VACUUM -> "Aspiradora"; Kind.OTHER -> "Otros"
 }
@@ -135,144 +126,424 @@ fun setItems(items: List<Item>, on: Boolean) {
     }
 }
 
-// ---------------- Colores del modo claro de las tarjetas prendidas ----------------
+data class Folder(val id: String, val name: String, val items: List<String>)
 
-private val OnTop = Color(0xFFFAFAFB)
-private val OnBottom = Color(0xFFE4E4E9)
-private val OnText = Color(0xFF0E0E10)
-private val OnSub = Color(0xFF5E5E66)
-private val VacTop = Color(0xFFE6ECFF)
-private val VacBottom = Color(0xFFC9D5FF)
-private val Ink = Color(0xFF0A0A0B)
+/** Cómo está ordenada la pantalla principal: equipos sueltos y carpetas ("f:<id>"). */
+object Layout {
+    val root = mutableStateListOf<String>()
+    val folders = mutableStateMapOf<String, Folder>()
+    private var loaded = false
+
+    fun isFolder(k: String) = k.startsWith("f:")
+    fun fid(k: String) = k.removePrefix("f:")
+
+    fun load() {
+        if (loaded) return
+        loaded = true
+        Store.getString("layout2")?.let { raw ->
+            try {
+                val o = Json.parseToJsonElement(raw).jsonObject
+                o["folders"]!!.jsonArray.forEach { e ->
+                    val f = e.jsonObject
+                    val id = f["id"]!!.jsonPrimitive.content
+                    folders[id] = Folder(id, f["name"]!!.jsonPrimitive.content, f["items"]!!.jsonArray.map { it.jsonPrimitive.content })
+                }
+                root.addAll(o["root"]!!.jsonArray.map { it.jsonPrimitive.content })
+                return
+            } catch (_: Exception) { root.clear(); folders.clear() }
+        }
+        // Pasar los grupos de la versión anterior a carpetas
+        val old = Store.getString("groups") ?: return
+        try {
+            val used = mutableSetOf<String>()
+            Json.parseToJsonElement(old).jsonArray.forEach { e ->
+                val o = e.jsonObject
+                val items = o["items"]!!.jsonArray.map { it.jsonPrimitive.content }.filter { used.add(it) }
+                if (items.isNotEmpty()) {
+                    val id = o["id"]!!.jsonPrimitive.content
+                    folders[id] = Folder(id, o["name"]!!.jsonPrimitive.content, items)
+                    root += "f:$id"
+                }
+            }
+            save()
+        } catch (_: Exception) {}
+    }
+
+    private fun save() {
+        Store.putString("layout2", JsonObject(mapOf(
+            "root" to JsonArray(root.map { JsonPrimitive(it) }),
+            "folders" to JsonArray(folders.values.map {
+                JsonObject(mapOf("id" to JsonPrimitive(it.id), "name" to JsonPrimitive(it.name),
+                    "items" to JsonArray(it.items.map { k -> JsonPrimitive(k) })))
+            }),
+        )).toString())
+    }
+
+    /** Suma al final los equipos nuevos. No borra nada aunque una cuenta tarde en cargar. */
+    fun sync(all: List<Item>) {
+        if (all.isEmpty()) return
+        val placed = root.toSet() + folders.values.flatMap { it.items }
+        val add = all.map { it.key }.filter { it !in placed }
+        if (add.isNotEmpty()) { root.addAll(add); save() }
+    }
+
+    private fun detach(k: String) {
+        root.remove(k)
+        folders.values.toList().forEach { f ->
+            if (k in f.items) {
+                val rest = f.items - k
+                if (rest.isEmpty()) { folders.remove(f.id); root.remove("f:${f.id}") } else folders[f.id] = f.copy(items = rest)
+            }
+        }
+    }
+
+    fun moveRoot(a: String, b: String) {
+        val i = root.indexOf(a); val j = root.indexOf(b)
+        if (i < 0 || j < 0) return
+        root.add(j, root.removeAt(i)); save()
+    }
+
+    fun moveInFolder(id: String, a: String, b: String) {
+        val f = folders[id] ?: return
+        val l = f.items.toMutableList()
+        val i = l.indexOf(a); val j = l.indexOf(b)
+        if (i < 0 || j < 0) return
+        l.add(j, l.removeAt(i)); folders[id] = f.copy(items = l); save()
+    }
+
+    fun newFolder(name: String, keys: List<String>, at: String? = null): String {
+        val id = "c" + System.currentTimeMillis().toString(36)
+        val anchor = at ?: keys.firstOrNull { it in root }
+        val idx = anchor?.let { root.indexOf(it) } ?: -1
+        if (idx >= 0) root.add(idx, "f:$id") else root.add("f:$id")
+        keys.forEach { detach(it) }
+        folders[id] = Folder(id, name, keys)
+        save()
+        return id
+    }
+
+    fun addToFolder(id: String, keys: List<String>) {
+        keys.forEach { detach(it) }
+        val f = folders[id] ?: return
+        folders[id] = f.copy(items = f.items + keys.filter { it !in f.items })
+        save()
+    }
+
+    fun removeFromFolder(id: String, k: String) {
+        val f = folders[id] ?: return
+        val pos = root.indexOf("f:$id")
+        detach(k)
+        root.add(if (pos >= 0) (pos + 1).coerceAtMost(root.size) else root.size, k)
+        save()
+    }
+
+    fun rename(id: String, name: String) { folders[id]?.let { folders[id] = it.copy(name = name); save() } }
+
+    fun dissolve(id: String) {
+        val f = folders[id] ?: return
+        val pos = root.indexOf("f:$id").coerceAtLeast(0)
+        root.remove("f:$id"); folders.remove(id)
+        root.addAll(pos.coerceAtMost(root.size), f.items)
+        save()
+    }
+
+    /** Soltar [a] encima de [b]. Devuelve el id de la carpeta nueva si se creó una. */
+    fun merge(a: String, b: String): String? {
+        if (isFolder(b)) {
+            val keys = if (isFolder(a)) folders[fid(a)]?.items ?: emptyList() else listOf(a)
+            if (isFolder(a)) { root.remove(a); folders.remove(fid(a)) }
+            addToFolder(fid(b), keys)
+            return null
+        }
+        if (isFolder(a)) return null
+        return newFolder("Carpeta", listOf(b, a), at = b)
+    }
+}
+
+object HomeUi {
+    var editing by mutableStateOf(false)
+    val selected = mutableStateListOf<String>()
+    fun stop() { editing = false; selected.clear() }
+}
+
+// ---------------- Grilla que se ordena arrastrando ----------------
+
+/**
+ * Grilla de 2 columnas. Mantener apretado y arrastrar para mover.
+ * Si soltás una tarjeta en el centro de otra (y [canMerge] lo permite), se llama a [onMerge].
+ */
+@Composable
+fun ReorderGrid(
+    keys: List<String>,
+    editing: Boolean,
+    onStartEdit: () -> Unit,
+    onMove: (String, String) -> Unit,
+    canMerge: (String, String) -> Boolean,
+    onMerge: (String, String) -> Unit,
+    tile: @Composable (key: String, highlight: Boolean) -> Unit,
+) {
+    val gap = 14.dp
+    val tileH = 150.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tileW = (maxWidth - gap) / 2
+        val dens = LocalDensity.current
+        val wPx = with(dens) { tileW.toPx() }
+        val hPx = with(dens) { tileH.toPx() }
+        val gPx = with(dens) { gap.toPx() }
+        var dragKey by remember { mutableStateOf<String?>(null) }
+        var dragPos by remember { mutableStateOf(Offset.Zero) }
+        var mergeKey by remember { mutableStateOf<String?>(null) }
+        var hoverIdx by remember { mutableStateOf(-1) }
+        var hoverAt by remember { mutableStateOf(0L) }
+        val keysNow by rememberUpdatedState(keys)
+        val move by rememberUpdatedState(onMove)
+        val merge by rememberUpdatedState(onMerge)
+        val can by rememberUpdatedState(canMerge)
+        val start by rememberUpdatedState(onStartEdit)
+        val scope = rememberCoroutineScope()
+        fun slot(i: Int) = Offset((i % 2) * (wPx + gPx), (i / 2) * (hPx + gPx))
+        val rows = (keys.size + 1) / 2
+        val wiggle = rememberInfiniteTransition(label = "w")
+            .animateFloat(-1f, 1f, infiniteRepeatable(tween(150), RepeatMode.Reverse), label = "wa")
+
+        Box(Modifier.fillMaxWidth().height(if (rows == 0) 0.dp else tileH * rows + gap * (rows - 1))) {
+            keys.forEachIndexed { i, k ->
+                key(k) {
+                    val anim = remember { Animatable(slot(i), Offset.VectorConverter) }
+                    val isDrag = dragKey == k
+                    LaunchedEffect(i, isDrag, wPx, hPx) {
+                        if (!isDrag) anim.animateTo(slot(i), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+                    }
+                    val pos = if (isDrag) dragPos else anim.value
+                    Box(
+                        Modifier
+                            .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
+                            .size(tileW, tileH)
+                            .zIndex(if (isDrag) 2f else 0f)
+                            .graphicsLayer {
+                                val s = if (isDrag) 1.06f else if (mergeKey == k) 0.92f else 1f
+                                scaleX = s; scaleY = s
+                                rotationZ = if (editing && !isDrag) wiggle.value * (if (i % 2 == 0) 1f else -1f) else 0f
+                            }
+                            .pointerInput(k) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        start()
+                                        dragPos = slot(keysNow.indexOf(k).coerceAtLeast(0))
+                                        dragKey = k; mergeKey = null; hoverIdx = -1
+                                    },
+                                    onDrag = drag@{ ch, amt ->
+                                        ch.consume()
+                                        dragPos += amt
+                                        val ks = keysNow
+                                        val from = ks.indexOf(k)
+                                        if (from < 0) return@drag
+                                        val c = dragPos + Offset(wPx / 2, hPx / 2)
+                                        val col = if (c.x > wPx + gPx / 2) 1 else 0
+                                        val row = (c.y / (hPx + gPx)).toInt().coerceIn(0, (ks.size - 1) / 2)
+                                        val to = (row * 2 + col).coerceIn(0, ks.lastIndex)
+                                        if (to == from) { mergeKey = null; hoverIdx = -1; return@drag }
+                                        val tc = slot(to) + Offset(wPx / 2, hPx / 2)
+                                        val near = (c - tc).getDistance() < wPx * 0.3f
+                                        if (near && can(k, ks[to])) {
+                                            mergeKey = ks[to]; hoverIdx = -1
+                                        } else {
+                                            mergeKey = null
+                                            val now = System.currentTimeMillis()
+                                            if (hoverIdx != to) { hoverIdx = to; hoverAt = now }
+                                            else if (now - hoverAt > 160) { move(k, ks[to]); hoverIdx = -1 }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val p = dragPos
+                                        scope.launch { anim.snapTo(p) }
+                                        mergeKey?.let { t -> merge(k, t) }
+                                        dragKey = null; mergeKey = null
+                                    },
+                                    onDragCancel = {
+                                        val p = dragPos
+                                        scope.launch { anim.snapTo(p) }
+                                        dragKey = null; mergeKey = null
+                                    },
+                                )
+                            },
+                    ) { tile(k, mergeKey == k) }
+                }
+            }
+        }
+    }
+}
 
 // ---------------- Pantalla de inicio ----------------
 
 @Composable
 fun HomeDevices(onSettings: () -> Unit) {
-    Groups.load()
+    Layout.load()
     val loading by Casa.loading
     val all = allItems()
-    var sel by rememberSaveable { mutableStateOf("all") }
-    val kinds = all.map { it.kind }.distinct().sortedBy { it.ordinal }
+    val byKey = all.associateBy { it.key }
+    LaunchedEffect(all.map { it.key }) { Layout.sync(all) }
+    var onlyOn by rememberSaveable { mutableStateOf(false) }
+    var renameId by remember { mutableStateOf<String?>(null) }
+    var askNew by remember { mutableStateOf(false) }
+    val editing = HomeUi.editing
+    BackHandler(enabled = editing) { HomeUi.stop() }
+    val rootKeys = Layout.root.filter { if (Layout.isFolder(it)) Layout.folders.containsKey(Layout.fid(it)) else byKey.containsKey(it) }
 
-    val (title, shown) = when {
-        sel == "on" -> "Prendidos" to all.filter { it.on }
-        sel.startsWith("k:") -> {
-            val k = Kind.valueOf(sel.removePrefix("k:")); kindPlural(k) to all.filter { it.kind == k }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            if (editing) EditHeader { askNew = true }
+            else Greeting(all, loading, onlyOn, { onlyOn = !onlyOn }, onSettings)
+            ErrorBanner()
+            if (!editing) GroupHero("Toda la casa", all, confirm = true)
+            if (onlyOn && !editing) {
+                val on = all.filter { it.on }
+                if (on.isEmpty()) Text("No hay nada prendido.", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp))
+                on.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth().height(150.dp + 14.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        pair.forEach { DeviceTile(it, false, false, false, Modifier.weight(1f)) { tapItem(it) } }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
+                if (rootKeys.isEmpty()) Text(
+                    if (loading) "Cargando equipos…" else "No encontré equipos. Si recién agregaste uno en la app Tuya, esperá unos segundos.",
+                    color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp),
+                )
+                ReorderGrid(
+                    keys = rootKeys,
+                    editing = editing,
+                    onStartEdit = { HomeUi.editing = true },
+                    onMove = { a, b -> Layout.moveRoot(a, b) },
+                    canMerge = { a, b -> !Layout.isFolder(a) || Layout.isFolder(b) },
+                    onMerge = { a, b -> Layout.merge(a, b)?.let { renameId = it } },
+                ) { k, hl ->
+                    if (Layout.isFolder(k)) {
+                        val f = Layout.folders[Layout.fid(k)]
+                        if (f != null) FolderTile(f, byKey, editing, hl, Modifier.fillMaxSize()) { Nav.go(Screen.Folder(f.id)) }
+                    } else {
+                        val it = byKey[k]
+                        if (it != null) DeviceTile(it, editing, k in HomeUi.selected, hl, Modifier.fillMaxSize()) {
+                            if (editing) { if (k in HomeUi.selected) HomeUi.selected.remove(k) else HomeUi.selected.add(k) }
+                            else tapItem(it)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(if (editing) 110.dp else 24.dp))
         }
-        sel.startsWith("g:") -> {
-            val g = Groups.get(sel.removePrefix("g:"))
-            if (g == null) { sel = "all"; "Toda la casa" to all }
-            else g.name to all.filter { it.key in g.items || it.dev.id in g.items }
+
+        if (editing && HomeUi.selected.isNotEmpty()) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
+                    .shadow(24.dp, RoundedCornerShape(26.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+                    .clip(RoundedCornerShape(26.dp)).background(C.Text).clickable { askNew = true }
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FolderGlyph(C.OnAccent)
+                Spacer(Modifier.width(12.dp))
+                Text("Crear carpeta con ${HomeUi.selected.size}", color = C.OnAccent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f))
+                Text("Cancelar", color = C.OnAccent.copy(alpha = 0.6f), fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { HomeUi.selected.clear() }.padding(6.dp))
+            }
         }
-        else -> "Toda la casa" to all
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { Greeting(all, loading, onSettings) }
-        item { ErrorBanner() }
-        item {
-            LazyRow(
-                Modifier.fillMaxWidth().padding(top = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item { Chip("Todo", sel == "all") { sel = "all" } }
-                item { Chip("Prendidos", sel == "on", count = all.count { it.on }) { sel = "on" } }
-                items(Groups.list, key = { it.id }) { g ->
-                    Chip(g.name, sel == "g:${g.id}", onLong = { Nav.go(Screen.EditGroup(g.id)) }) { sel = "g:${g.id}" }
-                }
-                if (kinds.size > 1) items(kinds, key = { it.name }) { k ->
-                    Chip(kindPlural(k), sel == "k:${k.name}") { sel = "k:${k.name}" }
-                }
-                item { AddChip { Nav.go(Screen.EditGroup(null)) } }
-            }
-        }
-        item {
-            val g = if (sel.startsWith("g:")) Groups.get(sel.removePrefix("g:")) else null
-            GroupHero(title, shown, confirm = sel == "all", onEdit = g?.let { { Nav.go(Screen.EditGroup(it.id)) } })
-        }
-        if (shown.isEmpty()) item {
-            Text(
-                when {
-                    loading -> "Cargando equipos…"
-                    sel == "on" -> "No hay nada prendido."
-                    sel.startsWith("g:") -> "Este grupo está vacío. Tocá Editar para sumar equipos."
-                    else -> "No encontré equipos. Si recién agregaste uno en la app Tuya, esperá unos segundos."
-                },
-                color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 24.dp),
-            )
-        }
-        shown.chunked(2).forEach { pair ->
-            item(key = pair.joinToString { it.key }) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    pair.forEach { Tile(it, Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
+    if (askNew) NameDialog("Nueva carpeta", "", onDismiss = { askNew = false }) { name ->
+        askNew = false
+        if (HomeUi.selected.isEmpty()) Nav.go(Screen.FolderAdd(Layout.newFolderEmpty(name)))
+        else { Layout.newFolder(name, HomeUi.selected.toList()); HomeUi.selected.clear() }
+    }
+    renameId?.let { id ->
+        NameDialog("¿Cómo se llama la carpeta?", "", onDismiss = { renameId = null }) { name -> Layout.rename(id, name); renameId = null }
     }
 }
 
+/** Carpeta vacía para llenarla después desde la pantalla de agregar. */
+fun Layout.newFolderEmpty(name: String): String = newFolder(name, emptyList())
+
+private fun tapItem(it: Item) {
+    if (it.switchable) setItems(listOf(it), !it.on) else Nav.go(Screen.DeviceDetail(it.dev.id))
+}
+
 @Composable
-private fun Greeting(all: List<Item>, loading: Boolean, onSettings: () -> Unit) {
+private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggleOn: () -> Unit, onSettings: () -> Unit) {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val hello = when (h) { in 6..12 -> "Buen día"; in 13..19 -> "Buenas tardes"; else -> "Buenas noches" }
     val home = Casa.homes.firstOrNull()?.name?.trim(' ', '.')?.ifBlank { null } ?: "Mi casa"
     val onN = all.count { it.on }
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f)) {
-            Text(home.uppercase(), color = C.Sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(hello, color = C.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-            Text(
-                if (loading && all.isEmpty()) "Cargando…" else if (onN == 0) "Todo apagado" else "$onN prendido${if (onN > 1) "s" else ""} de ${all.size}",
-                color = C.Sub, fontSize = 15.sp,
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(home.uppercase(), color = C.Sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(hello, color = C.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+            }
+            RoundIcon(onSettings) {
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.minDimension
+                    drawLine(C.Text, Offset(w * 0.1f, w * 0.32f), Offset(w * 0.9f, w * 0.32f), w * 0.11f, StrokeCap.Round)
+                    drawLine(C.Text, Offset(w * 0.1f, w * 0.68f), Offset(w * 0.6f, w * 0.68f), w * 0.11f, StrokeCap.Round)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip(
+                if (loading && all.isEmpty()) "Cargando…" else if (onN == 0) "Todo apagado" else "$onN prendido${if (onN > 1) "s" else ""}",
+                onlyOn, onClick = onToggleOn,
             )
+            Chip("Ordenar", false) { HomeUi.editing = true }
         }
-        Box(
-            Modifier.size(46.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(C.Card).clickable(onClick = onSettings),
-            contentAlignment = Alignment.Center,
+    }
+}
+
+@Composable
+private fun EditHeader(onNewFolder: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ordená tu casa", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Listo", color = C.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.shadow(10.dp, RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(C.Text)
+                    .clickable { HomeUi.stop() }.padding(horizontal = 20.dp, vertical = 10.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("Mantené apretado y arrastrá para mover. Soltá un equipo encima de otro para armar una carpeta. Tocá varios para agruparlos.",
+            color = C.Sub, fontSize = 14.sp, lineHeight = 20.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).border(1.dp, C.Line, RoundedCornerShape(50)).clickable(onClick = onNewFolder)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Canvas(Modifier.size(18.dp)) {
-                val w = size.minDimension
-                drawLine(C.Text, Offset(w * 0.1f, w * 0.32f), Offset(w * 0.9f, w * 0.32f), w * 0.11f, StrokeCap.Round)
-                drawLine(C.Text, Offset(w * 0.1f, w * 0.68f), Offset(w * 0.6f, w * 0.68f), w * 0.11f, StrokeCap.Round)
-            }
+            PlusGlyph(C.Text)
+            Spacer(Modifier.width(8.dp))
+            Text("Nueva carpeta", color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Chip(text: String, selected: Boolean, count: Int? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun RoundIcon(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(46.dp).shadow(10.dp, CircleShape, ambientColor = C.Shadow, spotColor = C.Shadow).clip(CircleShape)
+            .background(C.Card).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) C.Text else C.Card, label = "chip")
-    Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
-            .combinedClickable(onClick = onClick, onLongClick = onLong)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        Modifier.height(40.dp).shadow(if (selected) 8.dp else 4.dp, RoundedCornerShape(50), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Ink else C.Text, fontSize = 14.sp,
+        Text(text, color = if (selected) C.OnAccent else C.Text, fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-        if (count != null && count > 0) {
-            Spacer(Modifier.width(6.dp))
-            Box(Modifier.size(20.dp).clip(CircleShape).background(if (selected) Ink else C.Card2), contentAlignment = Alignment.Center) {
-                Text("$count", color = if (selected) C.Text else C.Sub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddChip(onClick: () -> Unit) {
-    Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(50)).border(1.dp, C.Line, RoundedCornerShape(50))
-            .clickable(onClick = onClick).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlusGlyph(C.Sub)
-        Spacer(Modifier.width(6.dp))
-        Text("Grupo", color = C.Sub, fontSize = 14.sp)
     }
 }
 
@@ -283,35 +554,34 @@ private fun PlusGlyph(color: Color, s: Int = 12) = Canvas(Modifier.size(s.dp)) {
     drawLine(color, Offset(0f, w / 2), Offset(w, w / 2), w * 0.16f, StrokeCap.Round)
 }
 
-/** Tarjeta del grupo elegido, con prender/apagar todo lo del grupo. */
 @Composable
-private fun GroupHero(title: String, items: List<Item>, confirm: Boolean, onEdit: (() -> Unit)?) {
+private fun FolderGlyph(color: Color) = Canvas(Modifier.size(18.dp)) {
+    val w = size.minDimension
+    val r = w * 0.18f
+    for (x in 0..1) for (y in 0..1) drawCircle(color, r, Offset(w * (0.27f + 0.46f * x), w * (0.27f + 0.46f * y)))
+}
+
+/** Tarjeta con prender/apagar todo (casa entera o carpeta). */
+@Composable
+fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
     val sw = items.filter { it.switchable }
     val onN = sw.count { it.on }
     var ask by remember { mutableStateOf<Boolean?>(null) }
     Column(
         Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 18.dp)
-            .shadow(18.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(18.dp, RoundedCornerShape(28.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF1E1E22), Color(0xFF131315))))
+            .background(Brush.linearGradient(listOf(C.CardTop, C.Card)))
             .padding(20.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (sw.isEmpty()) "${items.size} equipo${if (items.size != 1) "s" else ""}"
-                    else if (onN == 0) "Todo apagado" else "$onN de ${sw.size} prendido${if (onN > 1) "s" else ""}",
-                    color = C.Sub, fontSize = 14.sp,
-                )
-            }
-            if (onEdit != null) Text("Editar", color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(C.Card2).clickable(onClick = onEdit)
-                    .padding(horizontal = 14.dp, vertical = 8.dp))
-        }
+        Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            if (sw.isEmpty()) "${items.size} equipo${if (items.size != 1) "s" else ""}"
+            else if (onN == 0) "Todo apagado" else "$onN de ${sw.size} prendido${if (onN > 1) "s" else ""}",
+            color = C.Sub, fontSize = 14.sp,
+        )
         if (sw.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            // barra de progreso: cuánto del grupo está prendido
             val p by animateFloatAsState(onN.toFloat() / sw.size, label = "heroP")
             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(C.Card2)) {
                 Box(Modifier.fillMaxWidth(p).height(4.dp).clip(RoundedCornerShape(50)).background(C.Text))
@@ -324,12 +594,12 @@ private fun GroupHero(title: String, items: List<Item>, confirm: Boolean, onEdit
         }
     }
     ask?.let { on ->
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { ask = null },
             title = { Text(if (on) "¿Prender todo?" else "¿Apagar todo?") },
             text = { Text(if (on) "Se prenden todas las luces y enchufes de la casa." else "Se apagan todas las luces y enchufes de la casa.") },
-            confirmButton = { androidx.compose.material3.TextButton({ ask = null; setItems(sw, on) }) { Text("Sí") } },
-            dismissButton = { androidx.compose.material3.TextButton({ ask = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton({ ask = null; setItems(sw, on) }) { Text("Sí") } },
+            dismissButton = { TextButton({ ask = null }) { Text("Cancelar") } },
         )
     }
 }
@@ -337,54 +607,61 @@ private fun GroupHero(title: String, items: List<Item>, confirm: Boolean, onEdit
 @Composable
 private fun HeroButton(text: String, light: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.height(52.dp).shadow(if (light) 12.dp else 0.dp, RoundedCornerShape(18.dp))
+        modifier.height(52.dp).shadow(if (light) 12.dp else 0.dp, RoundedCornerShape(18.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(RoundedCornerShape(18.dp)).background(if (light) C.Text else C.Card2).clickable(onClick = onClick),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        PowerGlyph(Modifier.size(15.dp), if (light) Ink else C.Text)
+        PowerGlyph(Modifier.size(15.dp), if (light) C.OnAccent else C.Text)
         Spacer(Modifier.width(8.dp))
-        Text(text, color = if (light) Ink else C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = if (light) C.OnAccent else C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
-/** Tarjeta de equipo: tocás y prende/apaga; mantenés apretado o tocás la flecha para ver todo. */
-@OptIn(ExperimentalFoundationApi::class)
+// ---------------- Tarjetas ----------------
+
 @Composable
-fun Tile(it: Item, modifier: Modifier) {
+private fun tileShape() = RoundedCornerShape(28.dp)
+
+/** Tarjeta de equipo: tocás y prende/apaga; la flechita abre todo lo del equipo. */
+@Composable
+fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val on = it.on
     val vac = it.kind == Kind.VACUUM
-    val top by animateColorAsState(if (on) (if (vac) VacTop else OnTop) else Color(0xFF1C1C1F), label = "t1")
-    val bottom by animateColorAsState(if (on) (if (vac) VacBottom else OnBottom) else C.Card, label = "t2")
-    val txt = if (on) OnText else C.Text
-    val sub = if (on) OnSub else C.Sub
-    val open = { Nav.go(Screen.DeviceDetail(it.dev.id)) }
+    val top by animateColorAsState(if (on) (if (vac) C.VacTop else C.InvTop) else C.CardTop, label = "t1")
+    val bottom by animateColorAsState(if (on) (if (vac) C.VacBottom else C.InvBottom) else C.Card, label = "t2")
+    val txt = if (on) (if (vac && !ThemeState.dark) Color.White else C.InvText) else C.Text
+    val sub = if (on) (if (vac && !ThemeState.dark) Color(0xCCFFFFFF) else C.InvSub) else C.Sub
     Column(
-        modifier.height(150.dp)
-            .shadow(if (on) 20.dp else 12.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(28.dp))
+        modifier
+            .shadow(if (on) 20.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(tileShape())
             .background(Brush.verticalGradient(listOf(top, bottom)))
-            .combinedClickable(
-                onClick = { if (it.switchable) setItems(listOf(it), !on) else open() },
-                onLongClick = open,
-            )
+            .let { m -> if (highlight || selected) m.border(2.dp, if (on) C.Teal else C.Text, tileShape()) else m }
+            .clickable(onClick = onClick)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).background(if (on) Ink else C.Card2),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(22.dp)) { drawKind(it.kind, if (on) (if (vac) C.Teal else Color.White) else C.Sub) }
+            Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) C.InvIconBg else C.Card2), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(22.dp)) { drawKind(it.kind, if (on) (if (vac) C.Teal else C.InvIcon) else C.Sub) }
             }
             Spacer(Modifier.weight(1f))
-            Box(
-                Modifier.size(32.dp).clip(CircleShape).background(if (on) Color(0x14000000) else Color(0x0FFFFFFF)).clickable(onClick = open),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(10.dp)) {
-                    val w = size.minDimension
-                    drawLine(sub, Offset(w * 0.3f, w * 0.05f), Offset(w * 0.75f, w * 0.5f), w * 0.18f, StrokeCap.Round)
-                    drawLine(sub, Offset(w * 0.75f, w * 0.5f), Offset(w * 0.3f, w * 0.95f), w * 0.18f, StrokeCap.Round)
+            if (editing) {
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape).background(if (selected) C.Text else Color.Transparent)
+                        .border(1.5.dp, if (selected) C.Text else sub, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { if (selected) CheckGlyph(C.OnAccent) }
+            } else {
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).background(sub.copy(alpha = 0.12f))
+                        .clickable { Nav.go(Screen.DeviceDetail(it.dev.id)) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(10.dp)) {
+                        val w = size.minDimension
+                        drawLine(sub, Offset(w * 0.3f, w * 0.05f), Offset(w * 0.75f, w * 0.5f), w * 0.18f, StrokeCap.Round)
+                        drawLine(sub, Offset(w * 0.75f, w * 0.5f), Offset(w * 0.3f, w * 0.95f), w * 0.18f, StrokeCap.Round)
+                    }
                 }
             }
         }
@@ -395,47 +672,146 @@ fun Tile(it: Item, modifier: Modifier) {
     }
 }
 
-// ---------------- Editor de grupos ----------------
-
 @Composable
-fun GroupEditor(id: String?) {
-    Groups.load()
-    val existing = id?.let { Groups.get(it) }
-    var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
-    val picked = remember { mutableStateListOf<String>().apply { existing?.items?.let { addAll(it) } } }
-    var askDelete by remember { mutableStateOf(false) }
-    val all = allItems()
+private fun CheckGlyph(color: Color) = Canvas(Modifier.size(12.dp)) {
+    val w = size.minDimension
+    drawLine(color, Offset(w * 0.08f, w * 0.52f), Offset(w * 0.38f, w * 0.82f), w * 0.17f, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.38f, w * 0.82f), Offset(w * 0.92f, w * 0.2f), w * 0.17f, StrokeCap.Round)
+}
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Header(if (existing == null) "Nuevo grupo" else "Editar grupo", onBack = { Nav.back() })
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
-            item {
-                Box(
-                    Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(C.Card)
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
-                ) {
-                    if (name.isEmpty()) Text("Nombre del grupo", color = C.Sub, fontSize = 20.sp)
-                    BasicTextField(
-                        name, { name = it.take(24) }, singleLine = true,
-                        textStyle = TextStyle(color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-                        cursorBrush = SolidColor(C.Text), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            item {
-                LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("Cargadores", "Luces", "Noche", "Living", "Cocina", "Al salir")) { s ->
-                        Chip(s, name == s) { name = s }
+/** Carpeta: muestra en chiquito lo que tiene adentro. */
+@Composable
+fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val items = f.items.mapNotNull { byKey[it] }
+    val sw = items.filter { it.switchable }
+    val onN = sw.count { it.on }
+    Column(
+        modifier
+            .shadow(if (highlight) 22.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(tileShape())
+            .background(Brush.verticalGradient(listOf(C.CardTop, C.Card)))
+            .let { m -> if (highlight) m.border(2.dp, C.Text, tileShape()) else m.border(1.dp, C.Line, tileShape()) }
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            // Mini grilla 2x2 con los primeros equipos
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (r in 0..1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (c in 0..1) {
+                        val it = items.getOrNull(r * 2 + c)
+                        Box(
+                            Modifier.size(24.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (it == null) C.Card2.copy(alpha = 0.5f) else if (it.on) C.Text else C.Card2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (it != null) Canvas(Modifier.size(12.dp)) { drawKind(it.kind, if (it.on) C.OnAccent else C.Sub) }
+                        }
                     }
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("EQUIPOS", color = C.Sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp,
-                        modifier = Modifier.weight(1f))
-                    Text("${picked.size} elegido${if (picked.size != 1) "s" else ""}", color = C.Sub, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            if (!editing && sw.isNotEmpty()) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) C.Text else C.Card2)
+                        .clickable { setItems(sw, onN == 0) },
+                    contentAlignment = Alignment.Center,
+                ) { PowerGlyph(Modifier.size(14.dp), if (onN > 0) C.OnAccent else C.Sub) }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(f.name, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            if (sw.isEmpty()) "${items.size} equipo${if (items.size != 1) "s" else ""}"
+            else if (onN == 0) "${items.size} equipos · apagados" else "$onN de ${sw.size} prendido${if (onN > 1) "s" else ""}",
+            color = C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// ---------------- Carpeta abierta ----------------
+
+@Composable
+fun FolderScreen(id: String) {
+    Layout.load()
+    val f = Layout.folders[id]
+    if (f == null) { LaunchedEffect(Unit) { Nav.back() }; return }
+    val all = allItems()
+    val byKey = all.associateBy { it.key }
+    val keys = f.items.filter { byKey.containsKey(it) }
+    val items = keys.mapNotNull { byKey[it] }
+    var editing by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf(false) }
+    var askDissolve by remember { mutableStateOf(false) }
+    BackHandler(enabled = editing) { editing = false }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Header(f.name, if (editing) "Arrastrá para ordenar" else null, onBack = { Nav.back() }) {
+            Text(if (editing) "Listo" else "Editar", color = if (editing) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (editing) C.Text else C.Card)
+                    .clickable { editing = !editing }.padding(horizontal = 16.dp, vertical = 9.dp))
+        }
+        if (!editing) GroupHero(f.name, items, confirm = false) else Spacer(Modifier.height(14.dp))
+        if (items.isEmpty()) Text("La carpeta está vacía.", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 16.dp))
+        ReorderGrid(
+            keys = keys,
+            editing = editing,
+            onStartEdit = { editing = true },
+            onMove = { a, b -> Layout.moveInFolder(id, a, b) },
+            canMerge = { _, _ -> false },
+            onMerge = { _, _ -> },
+        ) { k, _ ->
+            val it = byKey[k]
+            if (it != null) Box(Modifier.fillMaxSize()) {
+                DeviceTile(it, false, false, false, Modifier.fillMaxSize()) { if (!editing) tapItem(it) }
+                if (editing) Box(
+                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(30.dp)
+                        .shadow(6.dp, CircleShape).clip(CircleShape).background(C.Red).clickable { Layout.removeFromFolder(id, k) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(12.dp)) {
+                        val w = size.minDimension
+                        drawLine(Color.White, Offset(0f, w / 2), Offset(w, w / 2), w * 0.18f, StrokeCap.Round)
+                    }
                 }
             }
+        }
+        Spacer(Modifier.height(18.dp))
+        BigButton("+  Agregar equipos", Modifier.fillMaxWidth(), filled = false) { Nav.go(Screen.FolderAdd(id)) }
+        if (editing) {
+            Spacer(Modifier.height(10.dp))
+            BigButton("Cambiar nombre", Modifier.fillMaxWidth(), filled = false) { rename = true }
+            Text("Desarmar carpeta", color = C.Red, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 14.dp).clip(RoundedCornerShape(50)).clickable { askDissolve = true }
+                    .padding(horizontal = 8.dp, vertical = 10.dp))
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+    if (rename) NameDialog("Nombre de la carpeta", f.name, onDismiss = { rename = false }) { Layout.rename(id, it); rename = false }
+    if (askDissolve) AlertDialog(
+        onDismissRequest = { askDissolve = false },
+        title = { Text("¿Desarmar \"${f.name}\"?") },
+        text = { Text("Los equipos vuelven a la pantalla principal. No se borra nada.") },
+        confirmButton = { TextButton({ askDissolve = false; Layout.dissolve(id); Nav.back() }) { Text("Desarmar") } },
+        dismissButton = { TextButton({ askDissolve = false }) { Text("Cancelar") } },
+    )
+}
+
+/** Elegir equipos para sumar a una carpeta. */
+@Composable
+fun FolderAddScreen(id: String) {
+    Layout.load()
+    val f = Layout.folders[id]
+    if (f == null) { LaunchedEffect(Unit) { Nav.back() }; return }
+    val all = allItems().filter { it.key !in f.items }
+    val picked = remember { mutableStateListOf<String>() }
+    val where = remember(Layout.folders.size) {
+        Layout.folders.values.flatMap { fo -> fo.items.map { it to fo.name } }.toMap()
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Header("Agregar a ${f.name}", onBack = { Nav.back() })
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp)) {
+            if (all.isEmpty()) item { Text("Ya están todos los equipos en esta carpeta.", color = C.Sub, modifier = Modifier.padding(6.dp)) }
             items(all, key = { it.key }) { item ->
                 val on = item.key in picked
                 val bg by animateColorAsState(if (on) C.Card2 else C.Card, label = "pick")
@@ -449,43 +825,52 @@ fun GroupEditor(id: String?) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.label, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val extra = if (item.code != null && item.dev.powerCodes().size > 1) item.dev.name else (item.dev.room ?: kindPlural(item.kind))
+                        val extra = where[item.key]?.let { "En $it" }
+                            ?: if (item.code != null && item.dev.powerCodes().size > 1) item.dev.name else kindPlural(item.kind)
                         Text(extra, color = C.Sub, fontSize = 13.sp, maxLines = 1)
                     }
                     Box(
                         Modifier.size(26.dp).clip(CircleShape).background(if (on) C.Text else Color.Transparent)
                             .border(1.5.dp, if (on) C.Text else C.Line, CircleShape),
                         contentAlignment = Alignment.Center,
-                    ) {
-                        if (on) Canvas(Modifier.size(12.dp)) {
-                            val w = size.minDimension
-                            drawLine(Ink, Offset(w * 0.08f, w * 0.52f), Offset(w * 0.38f, w * 0.82f), w * 0.17f, StrokeCap.Round)
-                            drawLine(Ink, Offset(w * 0.38f, w * 0.82f), Offset(w * 0.92f, w * 0.2f), w * 0.17f, StrokeCap.Round)
-                        }
-                    }
+                    ) { if (on) CheckGlyph(C.OnAccent) }
                 }
             }
-            if (existing != null) item {
-                Text("Borrar grupo", color = C.Red, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 14.dp).clip(RoundedCornerShape(50)).clickable { askDelete = true }
-                        .padding(horizontal = 8.dp, vertical = 10.dp))
-            }
         }
-        val ok = name.isNotBlank() && picked.isNotEmpty()
         BigButton(
-            if (ok) "Guardar" else if (name.isBlank()) "Ponele un nombre" else "Elegí al menos un equipo",
-            Modifier.fillMaxWidth().padding(bottom = 12.dp), filled = ok,
+            if (picked.isEmpty()) "Elegí equipos" else "Agregar ${picked.size}",
+            Modifier.fillMaxWidth().padding(bottom = 12.dp), filled = picked.isNotEmpty(),
         ) {
-            if (!ok) return@BigButton
-            Groups.upsert(Group(existing?.id ?: System.currentTimeMillis().toString(36), name.trim(), picked.toList()))
+            if (picked.isEmpty()) return@BigButton
+            Layout.addToFolder(id, picked.toList())
             Nav.back()
         }
     }
-    if (askDelete) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { askDelete = false },
-        title = { Text("¿Borrar \"${existing?.name}\"?") },
-        text = { Text("Solo se borra el grupo. Los equipos quedan como están.") },
-        confirmButton = { androidx.compose.material3.TextButton({ askDelete = false; existing?.let { Groups.remove(it.id) }; Nav.back() }) { Text("Borrar") } },
-        dismissButton = { androidx.compose.material3.TextButton({ askDelete = false }) { Text("Cancelar") } },
+}
+
+@Composable
+fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = C.Card,
+        title = { Text(title, color = C.Text) },
+        text = {
+            Column {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Card2).padding(16.dp)) {
+                    if (name.isEmpty()) Text("Ej: Cargadores", color = C.Sub, fontSize = 18.sp)
+                    BasicTextField(
+                        name, { name = it.take(24) }, singleLine = true,
+                        textStyle = TextStyle(color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
+                        cursorBrush = SolidColor(C.Text), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Cargadores", "Enchufes", "Luces", "Noche", "Living", "Cocina")) { s -> Chip(s, name == s) { name = s } }
+                }
+            }
+        },
+        confirmButton = { TextButton({ if (name.isNotBlank()) onDone(name.trim()) }) { Text("Listo", color = C.Text) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar", color = C.Sub) } },
     )
 }

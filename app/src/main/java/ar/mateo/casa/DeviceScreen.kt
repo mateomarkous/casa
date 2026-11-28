@@ -106,7 +106,7 @@ private fun PowerPanel(d: Device) {
         val allOn = pcs.all { d.bool(it) == true }
         Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             RoundAction("ON", "Prender todo", allOn) { Casa.send(d.id, *pcs.map { it to true }.toTypedArray()) }
-            RoundAction("OFF", "Apagar todo", !anyOn, accent = Color(0xFFE6E8EC)) { Casa.send(d.id, *pcs.map { it to false }.toTypedArray()) }
+            RoundAction("OFF", "Apagar todo", !anyOn, accent = C.OffAccent) { Casa.send(d.id, *pcs.map { it to false }.toTypedArray()) }
         }
     }
     CountdownSection(d, pcs)
@@ -134,16 +134,16 @@ private fun SwitchKey(d: Device, code: String, name: String, modifier: Modifier,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            BulbGlyph(Modifier.size(34.dp), if (on) Color(0xFF0A0A0B) else C.Sub)
+            BulbGlyph(Modifier.size(34.dp), if (on) C.OnAccent else C.Sub)
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRename), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(15.dp)) { drawPencil(if (on) Color(0xFF6B6B73) else C.Sub) }
+                Canvas(Modifier.size(15.dp)) { drawPencil(if (on) C.OnAccentSub else C.Sub) }
             }
         }
         Column {
-            Text(name, color = if (on) Color(0xFF0A0A0B) else C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+            Text(name, color = if (on) C.OnAccent else C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (on) "Prendida" else "Apagada", color = if (on) Color(0xFF6B6B73) else C.Sub, fontSize = 14.sp)
+            Text(if (on) "Prendida" else "Apagada", color = if (on) C.OnAccentSub else C.Sub, fontSize = 14.sp)
         }
     }
 }
@@ -395,7 +395,7 @@ private fun ManualPad(d: Device, spec: Spec) {
             Box(
                 Modifier.size(78.dp).clip(CircleShape).background(C.Teal).clickable { cmd("stop") },
                 contentAlignment = Alignment.Center,
-            ) { Text("PARAR", color = Color(0xFF0A0A0B), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            ) { Text("PARAR", color = C.OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -560,11 +560,11 @@ private fun JobPanel(d: Device) {
                         .clip(RoundedCornerShape(24.dp)).background(bg)
                         .clickable { Casa.send(d.id, *d.jobCommands(j)) }.padding(14.dp),
                 ) {
-                    Canvas(Modifier.size(30.dp)) { drawJob(j, if (sel) Color(0xFF0A0A0B) else C.Teal) }
+                    Canvas(Modifier.size(30.dp)) { drawJob(j, if (sel) C.OnAccent else C.Teal) }
                     Spacer(Modifier.weight(1f))
-                    Text(j.title, color = if (sel) Color(0xFF0A0A0B) else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    Text(j.title, color = if (sel) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         lineHeight = 17.sp, maxLines = 2)
-                    Text(j.sub, color = if (sel) Color(0xAA0A0A0B) else C.Sub, fontSize = 12.sp, maxLines = 1)
+                    Text(j.sub, color = if (sel) C.OnAccent.copy(alpha = 0.67f) else C.Sub, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }

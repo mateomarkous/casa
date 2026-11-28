@@ -2,7 +2,6 @@ package ar.mateo.casa
 
 import android.content.Context
 import androidx.activity.ComponentActivity
-import com.google.home.ConsentScreenOptions
 import com.google.home.FactoryRegistry
 import com.google.home.ForcePermissionFlow
 import com.google.home.Home
@@ -55,10 +54,7 @@ object GHome {
 
     /** Muestra la pantalla de Google para dar acceso. Devuelve null si salió bien, o el error. */
     suspend fun requestAccess(ctx: Context): String? = try {
-        val r = client(ctx).requestPermissions(
-            ForcePermissionFlow.FORCE_LAUNCH,
-            consentScreenOptions = ConsentScreenOptions(structureId = null, allowedStructureIds = emptyList(), isAllowStructureChange = true),
-        )
+        val r = client(ctx).requestPermissions(ForcePermissionFlow.FORCE_LAUNCH)
         if (r.status == PermissionsResultStatus.SUCCESS) { enabled = true; null }
         else "Google respondió: ${r.status}"
     } catch (e: Throwable) { e.message ?: e.toString() }

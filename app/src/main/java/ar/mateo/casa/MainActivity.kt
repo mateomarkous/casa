@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -60,6 +61,7 @@ sealed class Screen {
     data class EditSchedule(val deviceId: String, val existing: Schedule?) : Screen()
     data object Settings : Screen()
     data object AddAccount : Screen()
+    data class EditGroup(val id: String?) : Screen()
 }
 
 object Nav {
@@ -98,6 +100,7 @@ fun AppRoot() {
             is Screen.EditSchedule -> ScheduleEditor(s.deviceId, s.existing)
             Screen.Settings -> SettingsScreen()
             Screen.AddAccount -> LoginScreen(adding = true)
+            is Screen.EditGroup -> GroupEditor(s.id)
         }
         // Actualiza el estado cada 8 s mientras la app está abierta.
         LaunchedEffect(Unit) { while (true) { delay(8000); Casa.refresh() } }
@@ -112,7 +115,7 @@ fun HomeScreen() {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).padding(horizontal = 18.dp)) {
             when (tab) {
-                0 -> DevicesTab()
+                0 -> HomeDevices { Nav.go(Screen.Settings) }
                 1 -> ScenesTab()
                 else -> SchedulesTab()
             }
@@ -124,16 +127,19 @@ fun HomeScreen() {
 @Composable
 private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).clip(RoundedCornerShape(24.dp)).background(C.Card).padding(6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)
+            .shadow(24.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(30.dp)).background(Color(0xFF18181B)).padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        listOf("Equipos", "Escenas", "Horarios").forEachIndexed { i, t ->
+        listOf("Inicio", "Escenas", "Horarios").forEachIndexed { i, t ->
+            val sel = i == tab
+            val bg by androidx.compose.animation.animateColorAsState(if (sel) C.Text else Color.Transparent, label = "tab")
             Box(
-                Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(18.dp))
-                    .background(if (i == tab) C.Card2 else Color.Transparent).clickable { onTab(i) },
+                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable { onTab(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t, color = if (i == tab) C.Amber else C.Sub, fontWeight = if (i == tab) FontWeight.SemiBold else FontWeight.Normal, fontSize = 15.sp)
+                Text(t, color = if (sel) Color(0xFF0A0A0B) else C.Sub, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp)
             }
         }
     }

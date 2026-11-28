@@ -1,12 +1,15 @@
 package ar.mateo.casa
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,9 +39,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonPrimitive
@@ -71,7 +81,6 @@ fun DeviceScreen(id: String) {
 
 // ---------- Enchufes, luces, llaves ----------
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PowerPanel(d: Device) {
     val pcs = d.powerCodes()
@@ -84,58 +93,83 @@ private fun PowerPanel(d: Device) {
         }
         Text(if (on) "Prendido" else "Apagado", color = if (on) C.Amber else C.Sub, fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        CountdownSection(d, pcs[0])
     } else {
-        SectionLabel("Interruptores")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Teclas grandes, como la llave de pared.
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             pcs.forEachIndexed { i, c ->
-                val on = d.bool(c) == true
-                Column(
-                    Modifier.weight(1f).height(190.dp).clip(RoundedCornerShape(26.dp))
-                        .background(if (on) C.AmberDim else C.Card)
-                        .combinedClickable(onClick = { if (d.online) Casa.send(d.id, c to !on) }, onLongClick = { rename = c })
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) C.Amber else C.Card2), contentAlignment = Alignment.Center) {
-                        PowerGlyph(Modifier.size(18.dp), if (on) Color(0xFF1A1300) else C.Sub)
-                    }
-                    Column {
-                        Text(d.switchName(c, i, pcs.size), color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (on) "Prendido" else "Apagado", color = if (on) C.Amber else C.Sub, fontSize = 14.sp)
-                    }
-                }
+                SwitchKey(d, c, d.switchName(c, i, pcs.size), Modifier.weight(1f), onRename = { rename = c })
             }
         }
-        Text("Mantené apretado un interruptor para ponerle nombre.", color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigButton("Prender todo", Modifier.weight(1f), filled = false) { Casa.send(d.id, *pcs.map { it to true }.toTypedArray()) }
-            BigButton("Apagar todo", Modifier.weight(1f), filled = false) { Casa.send(d.id, *pcs.map { it to false }.toTypedArray()) }
+        // Prender / apagar todo, bien a mano.
+        val anyOn = pcs.any { d.bool(it) == true }
+        val allOn = pcs.all { d.bool(it) == true }
+        Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundAction("ON", "Prender todo", allOn) { Casa.send(d.id, *pcs.map { it to true }.toTypedArray()) }
+            RoundAction("OFF", "Apagar todo", !anyOn, accent = Color(0xFFE6E8EC)) { Casa.send(d.id, *pcs.map { it to false }.toTypedArray()) }
         }
-        pcs.forEachIndexed { i, c -> if (d.countdownFor(c) != null) CountdownSection(d, c, d.switchName(c, i, pcs.size)) }
     }
+    CountdownSection(d, pcs)
     rename?.let { code ->
         var txt by remember(code) { mutableStateOf(d.switchName(code, pcs.indexOf(code), pcs.size)) }
         AlertDialog(
             onDismissRequest = { rename = null },
-            title = { Text("Nombre del interruptor") },
-            text = { OutlinedTextField(txt, { txt = it }, singleLine = true) },
+            title = { Text("¿Qué prende esta tecla?") },
+            text = { OutlinedTextField(txt, { txt = it }, singleLine = true, placeholder = { Text("Ej: Living, Entrada") }) },
             confirmButton = { TextButton({ Store.putString("name:${d.id}:$code", txt.trim()); rename = null; Casa.refreshOne(d.id) }) { Text("Guardar") } },
             dismissButton = { TextButton({ rename = null }) { Text("Cancelar") } },
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SwitchKey(d: Device, code: String, name: String, modifier: Modifier, onRename: () -> Unit) {
+    val on = d.bool(code) == true
+    Column(
+        modifier.height(230.dp).clip(RoundedCornerShape(28.dp))
+            .background(if (on) C.Amber else C.Card)
+            .combinedClickable(onClick = { if (d.online) Casa.send(d.id, code to !on) }, onLongClick = onRename)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            BulbGlyph(Modifier.size(34.dp), if (on) Color(0xFF1A1300) else C.Sub)
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRename), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(15.dp)) { drawPencil(if (on) Color(0xFF3A2A00) else C.Sub) }
+            }
+        }
+        Column {
+            Text(name, color = if (on) Color(0xFF1A1300) else C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (on) "Prendida" else "Apagada", color = if (on) Color(0xFF3A2A00) else C.Sub, fontSize = 14.sp)
+        }
+    }
+}
+
+private fun DrawScope.drawPencil(color: Color) {
+    val w = size.minDimension
+    drawLine(color, Offset(w * 0.15f, w * 0.85f), Offset(w * 0.85f, w * 0.15f), w * 0.18f, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.05f, w * 0.95f), Offset(w * 0.2f, w * 0.95f), w * 0.12f, StrokeCap.Round)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CountdownSection(d: Device, power: String, title: String? = null) {
-    val cd = d.countdownFor(power) ?: return
+private fun CountdownSection(d: Device, pcs: List<String>) {
+    val withCd = pcs.filter { d.countdownFor(it) != null }
+    if (withCd.isEmpty()) return
+    var sel by remember(d.id) { mutableIntStateOf(0) }
+    val power = withCd[sel.coerceIn(0, withCd.lastIndex)]
+    val cd = d.countdownFor(power)!!
     val remaining = d.num(cd) ?: 0
     val on = d.bool(power) == true
     var custom by remember { mutableStateOf(false) }
-    SectionLabel(if (title != null) "Temporizador · $title" else "Temporizador")
+    SectionLabel("Temporizador")
     CardBox(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (withCd.size > 1) {
+                Segmented(withCd.map { c -> c to d.switchName(c, pcs.indexOf(c), pcs.size) }, power, C.Amber) { v -> sel = withCd.indexOf(v) }
+            }
             if (remaining > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text((if (on) "Se apaga en " else "Se prende en ") + fmtDuration(remaining), color = C.Amber,
@@ -193,63 +227,198 @@ fun Stepper(label: String, value: Int, range: IntRange, step: Int = 1, onChange:
 
 // ---------- Aspiradora ----------
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VacuumPanel(d: Device) {
     val cleaning = d.vacuumCleaning()
     val bat = d.battery()
     val stLabel = d.str("status")?.let { label(it) } ?: if (cleaning) "Limpiando" else "En espera"
-    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(220.dp).clip(CircleShape).background(if (cleaning) C.TealDim else C.Card), contentAlignment = Alignment.Center) {
+    val start = d.vacuumStartCode()
+
+    // Estado + batería
+    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Ring((bat ?: 0) / 100f, 210.dp, C.Teal, stroke = 12.dp) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stLabel, color = if (cleaning) C.Teal else C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                if (bat != null) Text("Batería $bat%", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                Canvas(Modifier.size(40.dp)) { drawKind(Kind.VACUUM, if (cleaning) C.Teal else C.Sub) }
+                Text(stLabel, color = C.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 10.dp, start = 20.dp, end = 20.dp))
+                if (bat != null) Text("$bat% de batería", color = C.Sub, fontSize = 14.sp)
             }
         }
     }
-    val start = d.vacuumStartCode()
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+
+    // Acciones principales
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (start != null) BigButton(if (cleaning) "Pausar" else "Limpiar", Modifier.weight(1f), accent = C.Teal) {
             if (cleaning && d.can("pause")) Casa.send(d.id, "pause" to true) else Casa.send(d.id, start to !cleaning)
         }
-        d.vacuumDockCmd()?.let { cmd -> BigButton("A la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
+        d.vacuumDockCmd()?.let { cmd -> BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
     }
-    EnumSection(d, "mode", "Modo de limpieza", exclude = setOf("chargego"))
-    EnumSection(d, "suction", "Potencia de succión")
-    EnumSection(d, "cistern", "Flujo de agua")
-    d.functions["direction_control"]?.let { spec -> ManualPad(d, spec) }
-    if (d.can("seek")) {
-        VSpace(12)
-        BigButton("Hacer sonar (buscarla)", Modifier.fillMaxWidth(), filled = false) { Casa.send(d.id, "seek" to true) }
+
+    // Modos como tarjetas con ícono: tocar = limpiar en ese modo
+    val modes = d.vacuumModes()
+    if (modes.isNotEmpty()) {
+        SectionLabel("Limpiar en modo")
+        val cur = d.str("mode")
+        modes.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { m ->
+                    ModeCard(m, selected = cleaning && m == cur, Modifier.weight(1f)) {
+                        if (start != null) Casa.send(d.id, "mode" to m, start to true) else Casa.send(d.id, "mode" to m)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+
+    // Preferencias
+    val suction = d.functions["suction"]?.takeIf { it.type.equals("Enum", true) }
+    val water = d.functions["cistern"]?.takeIf { it.type.equals("Enum", true) }
+    if (suction != null || water != null) {
+        SectionLabel("Preferencias")
+        CardBox(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (suction != null) {
+                    Text("Potencia de succión", color = C.Text, fontSize = 15.sp)
+                    Segmented(suction.range.map { it to label(it) }, d.str("suction"), C.Teal) { Casa.send(d.id, "suction" to it) }
+                }
+                if (water != null) {
+                    Text("Agua para la mopa", color = C.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                    Segmented(water.range.map { it to label(it) }, d.str("cistern"), C.Teal) { Casa.send(d.id, "cistern" to it) }
+                }
+            }
+        }
+    }
+
+    // Control manual (plegado)
+    d.functions["direction_control"]?.let { spec ->
+        Expandable("Control manual", "Manejala vos con las flechas") { ManualPad(d, spec) }
+    }
+
+    // Mantenimiento
+    val cons = d.consumables()
+    val area = d.num("clean_area"); val time = d.num("clean_time")
+    if (cons.isNotEmpty() || area != null || d.can("seek")) {
+        Expandable("Mantenimiento", cons.minByOrNull { it.percent }?.let { "${it.name}: ${it.percent}% de vida" }) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (area != null || time != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        area?.let { Stat("Última limpieza", formatValue(d.statusSpecs["clean_area"], it), Modifier.weight(1f)) }
+                        time?.let { Stat("Duración", "$it min", Modifier.weight(1f)) }
+                    }
+                }
+                cons.forEach { c -> ConsumableRow(d, c) }
+                if (d.can("seek")) BigButton("Hacer sonar para encontrarla", Modifier.fillMaxWidth(), accent = C.Teal, filled = false) { Casa.send(d.id, "seek" to true) }
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EnumSection(d: Device, code: String, title: String, exclude: Set<String> = emptySet()) {
-    val spec = d.functions[code] ?: return
-    if (!spec.type.equals("Enum", true)) return
-    val cur = d.str(code)
-    val accent = accentFor(d.kind())
-    SectionLabel(title)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        spec.range.filter { it !in exclude }.forEach { v -> Pill(label(v), v == cur, accent) { Casa.send(d.id, code to v) } }
+private fun ModeCard(mode: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val desc = mapOf("smart" to "Recorre toda la casa", "auto" to "Recorre toda la casa", "wall_follow" to "Sigue paredes y bordes",
+        "spiral" to "Una zona puntual", "random" to "Va y viene libremente", "zigzag" to "En líneas paralelas", "manual" to "Vos la manejás",
+        "partial_bow" to "Una zona puntual", "single" to "Una zona puntual")[mode] ?: ""
+    Column(
+        modifier.height(118.dp).clip(RoundedCornerShape(22.dp)).background(if (selected) C.TealDim else C.Card)
+            .border(1.dp, if (selected) C.Teal else Color.Transparent, RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick).padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Canvas(Modifier.size(28.dp)) { drawMode(mode, if (selected) C.Teal else C.Text) }
+        Column {
+            Text(label(mode), color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (desc.isNotEmpty()) Text(desc, color = C.Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+private fun DrawScope.drawMode(mode: String, color: Color) {
+    val w = size.minDimension
+    val st = Stroke(w * 0.09f, cap = StrokeCap.Round)
+    when (mode) {
+        "wall_follow", "edge" -> {
+            drawRoundRect(color, Offset(w * 0.08f, w * 0.08f), androidx.compose.ui.geometry.Size(w * 0.84f, w * 0.84f),
+                androidx.compose.ui.geometry.CornerRadius(w * 0.12f), style = Stroke(w * 0.07f, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(w * 0.12f, w * 0.08f))))
+            drawCircle(color, w * 0.1f, Offset(w * 0.2f, w * 0.5f))
+        }
+        "spiral", "partial_bow", "single", "point" -> {
+            val p = Path(); var r = w * 0.04f; var a = 0.0
+            p.moveTo(w / 2, w / 2)
+            while (r < w * 0.46f) { a += 0.35; r += w * 0.012f; p.lineTo(w / 2 + (r * Math.cos(a)).toFloat(), w / 2 + (r * Math.sin(a)).toFloat()) }
+            drawPath(p, color, style = st)
+        }
+        "random" -> {
+            val p = Path().apply { moveTo(w * 0.1f, w * 0.75f); lineTo(w * 0.4f, w * 0.2f); lineTo(w * 0.6f, w * 0.85f); lineTo(w * 0.9f, w * 0.3f) }
+            drawPath(p, color, style = st)
+        }
+        "zigzag" -> {
+            val p = Path().apply { moveTo(w * 0.1f, w * 0.15f); lineTo(w * 0.9f, w * 0.15f); lineTo(w * 0.9f, w * 0.5f); lineTo(w * 0.1f, w * 0.5f); lineTo(w * 0.1f, w * 0.85f); lineTo(w * 0.9f, w * 0.85f) }
+            drawPath(p, color, style = st)
+        }
+        else -> { // auto / smart
+            drawKind(Kind.VACUUM, color)
+        }
+    }
+}
+
+@Composable
+private fun Stat(title: String, value: String, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(C.Card2).padding(14.dp)) {
+        Text(title, color = C.Sub, fontSize = 12.sp)
+        Text(value, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ConsumableRow(d: Device, c: Consumable) {
+    var confirm by remember { mutableStateOf(false) }
+    val color = when { c.percent < 15 -> C.Red; c.percent < 35 -> C.Amber; else -> C.Teal }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(c.name, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("${c.percent}%", color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (c.reset != null) {
+                Spacer(Modifier.width(10.dp))
+                Text("Ya lo cambié", color = C.Teal, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { confirm = true }
+                    .background(C.TealDim).padding(horizontal = 10.dp, vertical = 5.dp))
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(C.Card2)) {
+            Box(Modifier.fillMaxWidth(c.percent / 100f).height(8.dp).clip(RoundedCornerShape(50)).background(color))
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("¿Cambiaste ${c.name.lowercase()}?") },
+        text = { Text("La aspiradora vuelve a contar su vida útil desde 100%.") },
+        confirmButton = { TextButton({ confirm = false; c.reset?.let { Casa.send(d.id, it to true) } }) { Text("Sí, reiniciar") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancelar") } },
+    )
 }
 
 @Composable
 private fun ManualPad(d: Device, spec: Spec) {
     val r = spec.range
-    SectionLabel("Control manual")
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        fun cmd(v: String) { if (v in r) Casa.send(d.id, "direction_control" to v) }
-        BigButton("▲", Modifier.size(90.dp, 54.dp), accent = C.Teal, filled = false) { cmd("forward") }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigButton("◀", Modifier.size(90.dp, 54.dp), accent = C.Teal, filled = false) { cmd("turn_left") }
-            BigButton("■", Modifier.size(90.dp, 54.dp), accent = C.Teal) { cmd("stop") }
-            BigButton("▶", Modifier.size(90.dp, 54.dp), accent = C.Teal, filled = false) { cmd("turn_right") }
+    fun cmd(v: String) { if (v in r) Casa.send(d.id, "direction_control" to v) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(230.dp).clip(CircleShape).background(C.Card2), contentAlignment = Alignment.Center) {
+            PadButton("▲", Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { cmd("forward") }
+            PadButton("◀", Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { cmd("turn_left") }
+            PadButton("▶", Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { cmd("turn_right") }
+            if ("backward" in r) PadButton("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) { cmd("backward") }
+            Box(
+                Modifier.size(78.dp).clip(CircleShape).background(C.Teal).clickable { cmd("stop") },
+                contentAlignment = Alignment.Center,
+            ) { Text("PARAR", color = Color(0xFF0F1A19), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
         }
-        if ("backward" in r) BigButton("▼", Modifier.size(90.dp, 54.dp), accent = C.Teal, filled = false) { cmd("backward") }
+    }
+}
+
+@Composable
+private fun PadButton(t: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.size(60.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(t, color = C.Text, fontSize = 24.sp)
     }
 }
 
@@ -261,12 +430,10 @@ private fun GenericPanel(d: Device) {
     val handled = d.handledCodes()
     val extra = d.functions.values.filter { it.code !in handled && it.type.lowercase() in setOf("boolean", "enum", "integer") }
     val readOnly = d.statusSpecs.values.filter { s ->
-        s.code !in d.functions && s.type.equals("Integer", true) && d.num(s.code) != null &&
-            s.code !in setOf("battery_percentage", "electricity_left", "residual_electricity")
+        s.code !in d.functions && s.code !in handled && s.type.equals("Integer", true) && d.num(s.code) != null
     }
     if (extra.isEmpty() && readOnly.isEmpty()) return
-    SectionLabel("Más opciones")
-    CardBox(Modifier.fillMaxWidth()) {
+    Expandable("Ajustes del equipo", "Opciones avanzadas") {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             readOnly.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -282,8 +449,9 @@ private fun GenericPanel(d: Device) {
                     }
                     "enum" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(codeLabel(s.code, s), color = C.Text)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            s.range.forEach { v -> Pill(label(v), d.str(s.code) == v, accentFor(d.kind())) { Casa.send(d.id, s.code to v) } }
+                        if (s.range.size <= 3) Segmented(s.range.map { it to enumLabel(s.code, it) }, d.str(s.code), accentFor(d.kind())) { Casa.send(d.id, s.code to it) }
+                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            s.range.forEach { v -> Pill(enumLabel(s.code, v), d.str(s.code) == v, accentFor(d.kind())) { Casa.send(d.id, s.code to v) } }
                         }
                     }
                     "integer" -> IntSlider(d, s)

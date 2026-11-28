@@ -23,9 +23,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -172,9 +174,10 @@ fun DrawScope.drawKind(kind: Kind, color: Color) {
             drawLine(color, Offset(w * 0.67f, w * 0.55f), Offset(w * 0.73f, w * 0.68f), st.width, StrokeCap.Round)
         }
         Kind.VACUUM -> {
+            // robot visto desde arriba: disco, sensor y paragolpes
             drawCircle(color, w * 0.45f, Offset(w / 2, w / 2), style = st)
-            drawCircle(color, w * 0.12f, Offset(w / 2, w * 0.36f))
-            drawLine(color, Offset(w * 0.28f, w * 0.66f), Offset(w * 0.72f, w * 0.66f), st.width, StrokeCap.Round)
+            drawArc(color, 200f, 140f, false, Offset(w * 0.18f, w * 0.18f), Size(w * 0.64f, w * 0.64f), style = st)
+            drawCircle(color, w * 0.09f, Offset(w / 2, w * 0.56f))
         }
         Kind.SWITCH -> {
             drawRoundRect(color, Offset(w * 0.18f, w * 0.05f), Size(w * 0.64f, w * 0.9f), CornerRadius(w * 0.12f), style = st)
@@ -235,3 +238,83 @@ fun Header(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null
 fun IconCircle(onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(Modifier.size(44.dp).clip(CircleShape).background(C.Card).clickable(onClick = onClick), contentAlignment = Alignment.Center) { content() }
 }
+
+
+/** Anillo de progreso (batería, vida útil). */
+@Composable
+fun Ring(progress: Float, size: Dp, color: Color, track: Color = C.Card2, stroke: Dp = 10.dp, content: @Composable () -> Unit) {
+    val p by animateFloatAsState(progress.coerceIn(0f, 1f), label = "ring")
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val sw = stroke.toPx()
+            val d = this.size.minDimension - sw
+            drawArc(track, 0f, 360f, false, Offset(sw / 2, sw / 2), Size(d, d), style = Stroke(sw))
+            drawArc(color, -90f, 360f * p, false, Offset(sw / 2, sw / 2), Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+        }
+        content()
+    }
+}
+
+/** Barra de opciones tipo "segmentos" (Suave | Normal | Fuerte). */
+@Composable
+fun Segmented(options: List<Pair<String, String>>, selected: String?, accent: Color, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Card2).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (value, text) ->
+            val sel = value == selected
+            val bg by animateColorAsState(if (sel) accent else Color.Transparent, label = "seg")
+            Box(
+                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).background(bg).clickable { onSelect(value) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text, color = if (sel) Color(0xFF0F1A19) else C.Text, fontSize = 14.sp,
+                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Tarjeta que se abre y cierra. */
+@Composable
+fun Expandable(title: String, subtitle: String? = null, startOpen: Boolean = false, content: @Composable () -> Unit) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(title) { androidx.compose.runtime.mutableStateOf(startOpen) }
+    val rot by animateFloatAsState(if (open) 180f else 0f, label = "chev")
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(22.dp)).background(C.Card)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                if (subtitle != null) Text(subtitle, color = C.Sub, fontSize = 13.sp)
+            }
+            Canvas(Modifier.size(14.dp).graphicsLayer { rotationZ = rot }) {
+                val w = size.minDimension
+                drawLine(C.Sub, Offset(w * 0.1f, w * 0.3f), Offset(w / 2, w * 0.72f), w * 0.14f, StrokeCap.Round)
+                drawLine(C.Sub, Offset(w / 2, w * 0.72f), Offset(w * 0.9f, w * 0.3f), w * 0.14f, StrokeCap.Round)
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Box(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) { content() }
+        }
+    }
+}
+
+/** Botón redondo grande con texto, como los ON / OFF de la app Tuya. */
+@Composable
+fun RoundAction(text: String, label: String, filled: Boolean, accent: Color = C.Amber, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(76.dp).clip(CircleShape).background(if (filled) accent else C.Card2)
+                .border(1.dp, if (filled) accent else C.Line, CircleShape).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Text(text, color = if (filled) Color(0xFF1A1300) else C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        Text(label, color = C.Sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+/** Ícono de lamparita (para teclas prendidas). */
+@Composable
+fun BulbGlyph(modifier: Modifier, color: Color) = Canvas(modifier) { drawKind(Kind.LIGHT, color) }

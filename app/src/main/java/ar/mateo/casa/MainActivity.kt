@@ -154,12 +154,13 @@ fun ErrorBanner() {
 @Composable
 fun DevicesTab() {
     val loading by Casa.loading
-    val homeName = Casa.homes.firstOrNull()?.name ?: "Mi casa"
+    val homeName = Casa.homes.firstOrNull()?.name?.trim(' ', '.')?.ifBlank { null } ?: "Mi casa"
     val devs = Casa.order.mapNotNull { Casa.devices[it] }
     val byRoom = devs.groupBy { it.room ?: "Sin habitación" }
     LazyColumn(Modifier.fillMaxSize()) {
         item { Header(homeName, if (loading) "Cargando…" else "${devs.size} equipos") { SettingsButton() } }
         item { ErrorBanner() }
+        if (devs.any { it.powerCodes().isNotEmpty() }) item { QuickAll(devs) }
         if (!loading && devs.isEmpty()) item {
             CardBox(Modifier.fillMaxWidth().padding(top = 20.dp)) {
                 Text("No encontré equipos en tu cuenta Tuya. Si recién agregaste algo, esperá unos segundos y volvé a abrir la app.", color = C.Sub)
@@ -180,6 +181,48 @@ fun DevicesTab() {
     }
 }
 
+/** Prender / apagar todo lo de la casa (luces, llaves y enchufes; no la aspiradora). */
+@Composable
+fun QuickAll(devs: List<Device>) {
+    val switchable = devs.filter { it.online && it.powerCodes().isNotEmpty() }
+    val onCount = switchable.sumOf { d -> d.powerCodes().count { d.bool(it) == true } }
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        QuickCard("Apagar todo", if (onCount == 0) "Ya está todo apagado" else "$onCount prendido" + (if (onCount > 1) "s" else ""),
+            highlight = false, Modifier.weight(1f)) {
+            switchable.forEach { d -> Casa.send(d.id, *d.powerCodes().map { it to false }.toTypedArray()) }
+        }
+        QuickCard("Prender todo", "Luces y enchufes", highlight = true, Modifier.weight(1f)) {
+            switchable.forEach { d -> Casa.send(d.id, *d.powerCodes().map { it to true }.toTypedArray()) }
+        }
+    }
+}
+
+@Composable
+private fun QuickCard(title: String, sub: String, highlight: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    var ask by remember { mutableStateOf(false) }
+    Row(
+        modifier.clip(RoundedCornerShape(22.dp)).background(if (highlight) C.AmberDim else C.Card)
+            .clickable { ask = true }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(if (highlight) C.Amber else C.Card2), contentAlignment = Alignment.Center) {
+            PowerGlyph(Modifier.size(15.dp), if (highlight) Color(0xFF1A1300) else C.Text)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(sub, color = C.Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (ask) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text(title + "?") },
+        text = { Text(if (highlight) "Se prenden todas las luces, llaves y enchufes de la casa." else "Se apagan todas las luces, llaves y enchufes de la casa.") },
+        confirmButton = { androidx.compose.material3.TextButton({ ask = false; onClick() }) { Text("Sí") } },
+        dismissButton = { androidx.compose.material3.TextButton({ ask = false }) { Text("Cancelar") } },
+    )
+}
+
 @Composable
 fun DeviceCard(d: Device, modifier: Modifier) {
     val k = d.kind()
@@ -193,10 +236,10 @@ fun DeviceCard(d: Device, modifier: Modifier) {
             KindIcon(k, on)
             Spacer(Modifier.weight(1f))
             val pcs = d.powerCodes()
-            if (pcs.size == 1 && d.online) {
+            if (pcs.isNotEmpty() && d.online) {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(if (on) accent else C.Card2)
-                        .clickable { Casa.send(d.id, pcs[0] to !on) },
+                        .clickable { Casa.send(d.id, *pcs.map { it to !on }.toTypedArray()) },
                     contentAlignment = Alignment.Center,
                 ) { PowerGlyph(Modifier.size(16.dp), if (on) Color(0xFF1A1300) else C.Sub) }
             }

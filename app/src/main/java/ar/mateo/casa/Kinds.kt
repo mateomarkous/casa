@@ -53,7 +53,11 @@ fun Device.battery(): Long? = num("battery_percentage") ?: num("electricity_left
 fun Device.handledCodes(): Set<String> {
     val s = mutableSetOf<String>()
     powerCodes().forEach { s += it; countdownFor(it)?.let { c -> s += c } }
-    if (kind() == Kind.VACUUM) s += setOf("power_go", "power", "switch_charge", "mode", "suction", "cistern", "direction_control", "pause")
+    if (kind() == Kind.VACUUM) {
+        s += setOf("power_go", "power", "switch_charge", "mode", "suction", "cistern", "direction_control", "pause", "seek",
+            "clean_area", "clean_time", "status", "battery_percentage", "electricity_left", "residual_electricity")
+        consumables().forEach { s += it.code; it.reset?.let { r -> s += r } }
+    }
     return s
 }
 
@@ -71,7 +75,7 @@ private val LABELS = mapOf(
     "charging" to "Cargando", "charge_done" to "Carga completa", "fully_charged" to "Carga completa", "cleaning" to "Limpiando",
     "goto_charge" to "Volviendo a la base", "paused" to "En pausa", "pause" to "En pausa", "sleep" to "Durmiendo",
     "working" to "Limpiando", "fault" to "Con error", "smart_clean" to "Limpiando", "wall_clean" to "Limpiando bordes",
-    "spot_clean" to "Limpieza puntual", "mop_clean" to "Fregando",
+    "spot_clean" to "Limpieza puntual", "fully_charge" to "Carga completa", "chargecompleted" to "Carga completa", "docking" to "Volviendo a la base", "mop_clean" to "Fregando",
     // direcciones
     "forward" to "Adelante", "backward" to "Atrás", "turn_left" to "Izquierda", "turn_right" to "Derecha", "stop" to "Parar",
     // otros
@@ -84,7 +88,7 @@ private val CODE_LABELS = mapOf(
     "mode" to "Modo", "suction" to "Potencia de succión", "cistern" to "Flujo de agua", "seek" to "Buscar aspiradora",
     "volume_set" to "Volumen", "switch_disturb" to "No molestar", "break_clean" to "Retomar limpieza", "reset_map" to "Reiniciar mapa",
     "bright_value" to "Brillo", "temp_value" to "Tono", "work_mode" to "Modo", "switch_backlight" to "Luz de fondo",
-    "cur_power" to "Consumo actual", "cur_voltage" to "Voltaje", "cur_current" to "Corriente", "add_ele" to "Energía",
+    "cur_power" to "Consumo actual", "backlight_switch" to "Luz de fondo", "switch_inching" to "Impulso", "led_switch" to "Luz del botón", "cur_voltage" to "Voltaje", "cur_current" to "Corriente", "add_ele" to "Energía",
 )
 
 fun label(v: String): String = LABELS[v.lowercase()] ?: v.replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -126,3 +130,31 @@ fun fmtDuration(sec: Long): String {
 }
 
 fun JsonPrimitive.asLongOrNull(): Long? = content.toLongOrNull() ?: content.toDoubleOrNull()?.toLong()
+
+
+/** Repuestos de la aspiradora (cepillos, filtro): vida útil restante y cómo reiniciarla. */
+data class Consumable(val code: String, val name: String, val percent: Long, val reset: String?)
+
+fun Device.consumables(): List<Consumable> {
+    val names = mapOf("edge_brush" to "Cepillo lateral", "side_brush" to "Cepillo lateral", "roll_brush" to "Cepillo central",
+        "main_brush" to "Cepillo central", "filter" to "Filtro", "duster_cloth" to "Mopa", "mop" to "Mopa")
+    return names.keys.mapNotNull { c ->
+        val v = num(c) ?: return@mapNotNull null
+        val spec = statusSpecs[c] ?: functions[c]
+        val max = spec?.max?.takeIf { it > 0 } ?: 100
+        val pct = if (spec?.unit == "%" || max == 100L) v else (v * 100 / max)
+        Consumable(c, names[c]!!, pct.coerceIn(0, 100), listOf("reset_$c").firstOrNull { functions[it]?.type.equals("Boolean", true) })
+    }
+}
+
+/** Modos de limpieza que se muestran como tarjetas (sin "en espera" ni "volver a la base"). */
+fun Device.vacuumModes(): List<String> =
+    functions["mode"]?.range?.filter { it !in setOf("standby", "chargego", "sleep", "pause") } ?: emptyList()
+
+/** Texto para un valor de lista según el código (ej. "Al volver la luz": 0/1/2). */
+fun enumLabel(code: String, v: String): String = when (code) {
+    "relay_status" -> mapOf("0" to "Apagado", "1" to "Prendido", "2" to "Como estaba", "power_off" to "Apagado",
+        "power_on" to "Prendido", "last" to "Como estaba", "memory" to "Como estaba")[v] ?: label(v)
+    "light_mode" -> mapOf("relay" to "Según estado", "pos" to "Para ubicarla", "none" to "Apagada", "on" to "Siempre", "off" to "Apagada")[v] ?: label(v)
+    else -> label(v)
+}

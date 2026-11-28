@@ -53,7 +53,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("com.google.android.gms:play-services-home:17.1.0")
-    implementation("com.google.android.gms:play-services-home-types:17.1.0")
+    implementation("com.google.android.gms:play-services-home:+")
+    implementation("com.google.android.gms:play-services-home-types:+")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

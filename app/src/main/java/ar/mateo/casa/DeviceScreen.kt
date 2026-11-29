@@ -40,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import kotlinx.coroutines.launch
@@ -201,31 +204,87 @@ private fun startCountdown(d: Device, power: String, cd: String, secs: Long) {
     if (d.bool(power) == true) Casa.send(d.id, cd to s) else Casa.send(d.id, power to true, cd to s)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DurationDialog(onDismiss: () -> Unit, onOk: (Long) -> Unit) {
     var h by remember { mutableIntStateOf(0) }
     var m by remember { mutableIntStateOf(30) }
+    val minFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); try { minFocus.requestFocus() } catch (_: Exception) {} }
+    fun ok() { if (h * 60 + m > 0) onOk((h * 3600 + m * 60).toLong()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("¿Durante cuánto tiempo?") },
+        containerColor = C.Card,
+        title = { Text("¿Durante cuánto tiempo?", color = C.Text) },
         text = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Stepper("horas", h, 0..23) { h = it }
-                Stepper("minutos", m, 0..59, step = 5) { m = it }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    Stepper("horas", h, 0..23) { h = it }
+                    Text(":", color = C.Sub, fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Stepper("minutos", m, 0..59, step = 5, focus = minFocus, onDone = { ok() }) { m = it }
+                }
+                Text("Tocá el número y escribilo, o elegí uno rápido:", color = C.Sub, fontSize = 13.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5 to "5 min", 10 to "10 min", 15 to "15 min", 30 to "30 min", 60 to "1 h", 120 to "2 h").forEach { (mins, t) ->
+                        Pill(t, h * 60 + m == mins) { h = mins / 60; m = mins % 60 }
+                    }
+                }
             }
         },
-        confirmButton = { TextButton({ if (h * 60 + m > 0) onOk((h * 3600 + m * 60).toLong()) }) { Text("Listo") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
+        confirmButton = { TextButton({ ok() }) { Text("Listo", color = C.Amber, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar", color = C.Sub) } },
     )
 }
 
+/** Número que se puede escribir con el teclado o subir/bajar con las flechas. */
 @Composable
-fun Stepper(label: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
+fun Stepper(
+    label: String, value: Int, range: IntRange, step: Int = 1,
+    focus: androidx.compose.ui.focus.FocusRequester? = null, onDone: () -> Unit = {}, onChange: (Int) -> Unit,
+) {
+    var tf by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("%02d".format(value))) }
+    var focused by remember { mutableStateOf(false) }
+    // si cambia desde las flechas o los atajos, actualiza el texto
+    LaunchedEffect(value) {
+        if (tf.text.toIntOrNull() != value) tf = androidx.compose.ui.text.input.TextFieldValue("%02d".format(value),
+            selection = if (focused) androidx.compose.ui.text.TextRange(0, 2) else androidx.compose.ui.text.TextRange(2))
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        TextButton({ onChange(if (value + step > range.last) range.first else value + step) }) { Text("▲", fontSize = 20.sp) }
-        Text("%02d".format(value), fontSize = 40.sp, fontWeight = FontWeight.Light, color = C.Text)
-        Text(label, color = C.Sub, fontSize = 13.sp)
-        TextButton({ onChange(if (value - step < range.first) range.last - (range.last % step) else value - step) }) { Text("▼", fontSize = 20.sp) }
+        TextButton({ onChange(if (value + step > range.last) range.first else value + step) }) { Text("▲", fontSize = 18.sp, color = C.Amber) }
+        Box(
+            Modifier.width(92.dp).clip(RoundedCornerShape(18.dp)).background(if (focused) C.AmberDim else C.Card2)
+                .border(if (focused) 2.dp else 0.dp, if (focused) C.Amber else Color.Transparent, RoundedCornerShape(18.dp))
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = tf,
+                onValueChange = { nv ->
+                    val digits = nv.text.filter { it.isDigit() }.takeLast(2)
+                    val n = (digits.toIntOrNull() ?: 0).coerceIn(range.first, range.last)
+                    tf = nv.copy(text = digits, selection = androidx.compose.ui.text.TextRange(digits.length))
+                    onChange(n)
+                },
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = C.Text, fontSize = 40.sp, fontWeight = FontWeight.Light,
+                    textAlign = TextAlign.Center),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(C.Amber),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+                modifier = Modifier.fillMaxWidth()
+                    .let { if (focus != null) it.focusRequester(focus) else it }
+                    .onFocusChanged { st ->
+                        focused = st.isFocused
+                        // al entrar, selecciona todo para escribir encima
+                        if (st.isFocused) tf = tf.copy(selection = androidx.compose.ui.text.TextRange(0, tf.text.length))
+                        else tf = androidx.compose.ui.text.input.TextFieldValue("%02d".format(value))
+                    },
+            )
+        }
+        Text(label, color = C.Sub, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        TextButton({ onChange(if (value - step < range.first) range.last - (range.last % step) else value - step) }) { Text("▼", fontSize = 18.sp, color = C.Amber) }
     }
 }
 

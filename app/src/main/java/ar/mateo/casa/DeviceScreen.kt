@@ -1,5 +1,7 @@
 package ar.mateo.casa
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -298,7 +300,26 @@ private fun VacuumPanel(d: Device) {
     val start = d.vacuumStartCode()
 
     // Estado + batería
+    val charging = d.str("status") == "charging"
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "vac")
+    val spin by inf.animateFloat(0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    val pulse by inf.animateFloat(0.15f, 0.6f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1300), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        // Brillo que gira mientras limpia; halo que respira mientras carga
+        if (cleaning || charging) Canvas(Modifier.size(236.dp)) {
+            val sw = 4.dp.toPx()
+            val dd = size.minDimension - sw
+            val tl = Offset(sw / 2, sw / 2)
+            val sz = androidx.compose.ui.geometry.Size(dd, dd)
+            if (cleaning) rotate(spin) {
+                drawArc(
+                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color.Transparent, Color.Transparent, C.Teal.copy(alpha = 0.9f))),
+                    0f, 360f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round),
+                )
+            } else drawArc(C.Teal.copy(alpha = pulse), 0f, 360f, false, tl, sz, style = Stroke(sw))
+        }
         Ring((bat ?: 0) / 100f, 210.dp, C.Teal, stroke = 12.dp) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Canvas(Modifier.size(40.dp)) { drawKind(Kind.VACUUM, if (cleaning) C.Teal else C.Sub) }
@@ -378,6 +399,7 @@ private fun VacuumPanel(d: Device) {
             }
         }
     }
+    VacHistoryCard(d)
 }
 
 @Composable

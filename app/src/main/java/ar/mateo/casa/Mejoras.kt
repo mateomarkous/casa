@@ -1,0 +1,271 @@
+package ar.mateo.casa
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.SystemClock
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Calendar
+
+// ---------------- Órdenes en segundo plano ----------------
+
+object Bg {
+    /** Manda una orden sin pantalla, probando cada cuenta hasta que una la acepte. */
+    fun send(ctx: Context, deviceId: String, cmds: List<Pair<String, Any?>>): Boolean {
+        for (a in Casa.allApis(ctx)) {
+            try { a.send(deviceId, cmds); return true } catch (_: Exception) {}
+        }
+        return false
+    }
+}
+
+/** Órdenes para que la aspiradora arranque en su limpieza automática. */
+fun Device.autoStartCmds(): List<Pair<String, Any?>>? {
+    val start = vacuumStartCode() ?: return null
+    val auto = functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" }
+    return if (auto != null) listOf("mode" to auto, start to true) else listOf(start to true)
+}
+
+// ---------------- Cargador del celu: se corta al 100% ----------------
+
+object PhoneCharge {
+    val level = mutableIntStateOf(-1)
+    val plugged = mutableStateOf(false)
+
+    var enabled: Boolean
+        get() = Store.getString("pc_on") != "0"
+        set(v) = Store.putString("pc_on", if (v) "1" else "0")
+
+    /** Teclas (dev#code) que cargan el celu. Por defecto, las que se llaman "cargador" o "cel". */
+    fun keys(devices: Collection<Device>): Set<String> {
+        Store.getString("pc_keys")?.let { s -> return s.split(",").filter { it.isNotBlank() }.toSet() }
+        return devices.filter { d -> d.name.lowercase().let { "cargador" in it || "cel" in it } }
+            .flatMap { d -> d.powerCodes().map { "${d.id}#$it" } }.toSet()
+    }
+
+    fun setKeys(k: Set<String>) = Store.putString("pc_keys", k.joinToString(","))
+
+    /** Lee la batería del teléfono (sin permisos). */
+    fun read(ctx: Context): Pair<Int, Boolean>? {
+        val i = try { ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Throwable) { null } ?: return null
+        val lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).takeIf { it > 0 } ?: 100
+        if (lvl < 0) return null
+        val pct = lvl * 100 / scale
+        val pl = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        level.intValue = pct
+        plugged.value = pl
+        return pct to pl
+    }
+
+    /** Si el celu llegó al 100% enchufado, apaga los cargadores prendidos. */
+    fun check(ctx: Context, devices: List<Device>) {
+        if (!enabled) return
+        val (pct, pl) = read(ctx) ?: return
+        if (pl && pct < 100) { schedule(ctx); return }
+        if (!pl) return
+        val now = System.currentTimeMillis()
+        val last = Store.getString("pc_last")?.toLongOrNull() ?: 0L
+        if (now - last < 2 * 3600_000L) return
+        val ks = keys(devices)
+        val toCut = devices.filter { it.online }.mapNotNull { d ->
+            d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
+        }
+        if (toCut.isEmpty()) return
+        val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
+        if (names.isEmpty()) return
+        Store.putString("pc_last", now.toString())
+        Watcher.notify(ctx, 7300, "Celu cargado al 100%", "Apagué ${names.joinToString(" y ")}.")
+    }
+
+    /** Mientras carga, vuelve a mirar en unos minutos (aunque la app esté cerrada). */
+    private fun schedule(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(AlarmManager::class.java)
+            val pi = PendingIntent.getBroadcast(ctx, 7002, Intent(ctx, WatchReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5 * 60_000L, pi)
+        } catch (_: Throwable) {}
+    }
+}
+
+// ---------------- Historial de limpiezas ----------------
+
+object VacHistory {
+    data class Run(val ts: Long, val area: Long, val min: Long)
+
+    fun list(id: String): List<Run> = (Store.getString("vh_$id") ?: "").split(";").mapNotNull { r ->
+        val p = r.split(",")
+        if (p.size < 3) null else Run(p[0].toLongOrNull() ?: return@mapNotNull null, p[1].toLongOrNull() ?: 0, p[2].toLongOrNull() ?: 0)
+    }
+
+    fun add(id: String, area: Long, min: Long) {
+        if (area <= 0 && min <= 0) return
+        val l = listOf(Run(System.currentTimeMillis(), area, min)) + list(id)
+        Store.putString("vh_$id", l.take(60).joinToString(";") { "${it.ts},${it.area},${it.min}" })
+    }
+}
+
+private fun dayLabel(ts: Long): String {
+    val c = Calendar.getInstance().apply { timeInMillis = ts }
+    val today = Calendar.getInstance()
+    val y = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    val day = when {
+        same(c, today) -> "Hoy"
+        same(c, y) -> "Ayer"
+        else -> "%02d/%02d".format(c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1)
+    }
+    return "$day %02d:%02d".format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+}
+
+@Composable
+fun VacHistoryCard(d: Device) {
+    val runs = remember(d.str("status")) { VacHistory.list(d.id) }
+    val spec = d.statusSpecs["clean_area"]
+    val weekAgo = System.currentTimeMillis() - 7 * 86_400_000L
+    val week = runs.filter { it.ts >= weekAgo }
+    val summary = if (runs.isEmpty()) "Todavía no hay limpiezas guardadas"
+    else "Esta semana: ${week.size} limpieza${if (week.size != 1) "s" else ""} · ${formatValue(spec, week.sumOf { it.area })}"
+    Expandable("Historial", summary) {
+        if (runs.isEmpty()) {
+            Text("Cada vez que termine de limpiar la anoto acá, con los m² y los minutos.", color = C.Sub, fontSize = 14.sp)
+        } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                listOf(
+                    "Limpiezas" to "${week.size}",
+                    "Superficie" to formatValue(spec, week.sumOf { it.area }),
+                    "Tiempo" to "${week.sumOf { it.min }} min",
+                ).forEach { (t, v) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(C.Card2).padding(12.dp)) {
+                        Text(t, color = C.Sub, fontSize = 12.sp)
+                        Text(v, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            runs.take(10).forEach { r ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(C.Teal))
+                    Spacer(Modifier.size(10.dp))
+                    Text(dayLabel(r.ts), color = C.Text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("${formatValue(spec, r.area)} · ${r.min} min", color = C.Sub, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+// ---------------- "Me voy" ----------------
+
+/** Apaga todo y arranca la aspiradora en automático. */
+fun meVoy() {
+    setItems(allItems().filter { it.switchable && it.kind != Kind.VACUUM }, false)
+    Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online && !it.vacuumCleaning() }.forEach { d ->
+        d.autoStartCmds()?.let { Casa.send(d.id, *it.toTypedArray()) }
+    }
+}
+
+/** Lo mismo pero desde el atajo, sin la app abierta. */
+fun meVoyBg(ctx: Context) {
+    val all = Widgets.load(ctx, "widget_all").firstOrNull()
+    if (all != null) Widgets.apply(ctx, all, false)
+    DeviceCache.read().filter { it.kind() == Kind.VACUUM }.forEach { d ->
+        d.autoStartCmds()?.let { Bg.send(ctx, d.id, it) }
+    }
+}
+
+// ---------------- Ajustes del cargador ----------------
+
+@Composable
+fun ChargerCard() {
+    var tick by remember { mutableIntStateOf(0) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val items = allItems().filter { it.code != null && it.kind != Kind.VACUUM }
+    val keys = remember(tick, items.size) { PhoneCharge.keys(Casa.devices.values) }
+    val on = remember(tick) { PhoneCharge.enabled }
+    val lvl by PhoneCharge.level
+    remember { PhoneCharge.read(ctx) }
+    CardBox(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Cortar el cargador al 100%", color = C.Text, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Cuando el celu termina de cargar, apago estos enchufes" + if (lvl >= 0) " (ahora: $lvl%)." else ".",
+                        color = C.Sub, fontSize = 13.sp,
+                    )
+                }
+                ToggleSwitch(on) { PhoneCharge.enabled = it; tick++ }
+            }
+            if (on) items.forEach { it ->
+                val sel = it.key in keys
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (sel) C.Amber.copy(alpha = 0.12f) else C.Card2)
+                        .clickable { PhoneCharge.setKeys(if (sel) keys - it.key else keys + it.key); tick++ }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(it.label, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.size(22.dp).clip(CircleShape).background(if (sel) C.Amber else C.Card),
+                        contentAlignment = Alignment.Center,
+                    ) { if (sel) Text("✓", color = C.OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Carga elegante ----------------
+
+@Composable
+fun ShimmerTiles() {
+    val inf = rememberInfiniteTransition(label = "shim")
+    val x by inf.animateFloat(-600f, 1400f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "x")
+    val brush = Brush.linearGradient(
+        listOf(C.Card, C.Card2, C.Card),
+        start = Offset(x, 0f), end = Offset(x + 500f, 300f),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(3) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(2) { Box(Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(28.dp)).background(brush)) }
+            }
+        }
+    }
+}

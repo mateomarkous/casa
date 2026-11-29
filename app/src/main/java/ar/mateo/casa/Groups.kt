@@ -422,10 +422,13 @@ fun HomeDevices(onSettings: () -> Unit) {
                     }
                 }
             } else {
-                if (rootKeys.isEmpty()) Text(
-                    if (loading) "Cargando equipos…" else "No encontré equipos. Si recién agregaste uno en la app Tuya, esperá unos segundos.",
-                    color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp),
-                )
+                if (rootKeys.isEmpty()) {
+                    if (loading) ShimmerTiles()
+                    else Text(
+                        "No encontré equipos. Si recién agregaste uno en la app Tuya, esperá unos segundos.",
+                        color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp),
+                    )
+                }
                 ReorderGrid(
                     keys = rootKeys,
                     editing = editing,
@@ -493,6 +496,8 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
     val hello = when (h) { in 6..12 -> "Buen día"; in 13..19 -> "Buenas tardes"; else -> "Buenas noches" }
     val home = Casa.homes.firstOrNull()?.name?.trim(' ', '.')?.ifBlank { null } ?: "Mi casa"
     val onN = all.count { it.on }
+    var askBye by remember { mutableStateOf(false) }
+    val byeCtx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
@@ -519,8 +524,21 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
                 onlyOn, onClick = onToggleOn,
             )
             Chip("Ordenar", false) { HomeUi.editing = true }
+            Chip("Me voy", false) { askBye = true }
         }
     }
+    if (askBye) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { askBye = false },
+        containerColor = C.Card,
+        title = { Text("¿Te vas?", color = C.Text, fontWeight = FontWeight.SemiBold) },
+        text = { Text("Apago todo lo prendido y arranco la aspiradora en Auto.", color = C.Sub) },
+        confirmButton = {
+            androidx.compose.material3.TextButton({ askBye = false; Haptics.tick(byeCtx); meVoy() }) {
+                Text("Me voy", color = C.Amber, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton({ askBye = false }) { Text("Cancelar", color = C.Sub) } },
+    )
 }
 
 @Composable
@@ -668,8 +686,10 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
             .clickable(interactionSource = press, indication = null, onClick = onClick)
             .padding(16.dp),
     ) {
+        val phoneLvl by PhoneCharge.level
+        val isCharger = !vac && PhoneCharge.enabled && phoneLvl >= 0 && it.key in PhoneCharge.keys(Casa.devices.values)
         Row(verticalAlignment = Alignment.Top) {
-            val bat = if (vac) it.dev.battery() else null
+            val bat = if (vac) it.dev.battery() else if (isCharger && on) phoneLvl.toLong() else null
             if (bat != null) {
                 Ring(bat / 100f, 44.dp, if (on) Color.White else if (bat < 20) C.Red else C.Teal,
                     track = if (on) Color(0x33FFFFFF) else C.Card2, stroke = 3.dp) {
@@ -724,7 +744,8 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
         Spacer(Modifier.weight(1f))
         Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
-        Text(if (vac) it.dev.faults().firstOrNull() ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status() else it.status(),
+        Text(if (vac) it.dev.faults().firstOrNull() ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
+            else if (isCharger && on) "Celu $phoneLvl% · corta al 100%" else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -48,6 +48,20 @@ object Watcher {
             if (d.kind() == Kind.VACUUM) {
                 val st = d.str("status") ?: continue
                 val prev = Store.getString("av_st_${d.id}")
+                if (prev != null && prev in CLEANING && st in DONE)
+                    VacHistory.add(d.id, d.num("clean_area") ?: 0L, d.num("clean_time") ?: 0L)
+                // Quedó afuera con poca batería: la mando a cargar
+                val bat = d.battery()
+                val lbk = "av_lb_${d.id}"
+                if (st in setOf("standby", "sleep") && bat != null && bat < 20 && Store.getString(lbk) != "1") {
+                    Store.putString(lbk, "1")
+                    if (on("lowbat")) {
+                        val cmd = d.vacuumDockCmd()
+                        val sent = cmd != null && Bg.send(ctx, d.id, listOf(cmd))
+                        notify(ctx, d.id.hashCode() + 1, "${d.name}: batería baja",
+                            if (sent) "Tenía $bat% y estaba fuera de la base: la mandé a cargar." else "Tiene $bat% y está fuera de la base.")
+                    }
+                } else if (st in setOf("charging", "charge_done", "fully_charged") && Store.getString(lbk) == "1") Store.putString(lbk, "0")
                 if (on("vac") && prev != null && prev in CLEANING && st in DONE)
                     when (st) {
                         "charging", "charge_done", "fully_charged" ->
@@ -86,9 +100,10 @@ object Watcher {
                 }
             }
         }
+        try { PhoneCharge.check(ctx, devices) } catch (_: Throwable) {}
     }
 
-    private fun notify(ctx: Context, id: Int, title: String, text: String) {
+    fun notify(ctx: Context, id: Int, title: String, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (android.os.Build.VERSION.SDK_INT >= 26)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Avisos", NotificationManager.IMPORTANCE_DEFAULT))
@@ -134,8 +149,8 @@ object Shortcuts {
     fun update(ctx: Context, entries: List<Widgets.Entry>) {
         try {
             val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
-            val firsts = entries.take(2)
-            val sig = firsts.joinToString { it.name }
+            val firsts = entries.take(1)
+            val sig = "v2:" + firsts.joinToString { it.name }
             if (Store.getString("sc_sig") == sig && sm.dynamicShortcuts.isNotEmpty()) return
             fun mk(id: String, label: String, act: String) = ShortcutInfo.Builder(ctx, id)
                 .setShortLabel(label.take(25))
@@ -144,7 +159,7 @@ object Shortcuts {
                 .setIntent(Intent(ctx, ShortcutActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("a", act)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                 .build()
-            val list = mutableListOf(mk("off", "Apagar todo", "off"), mk("on", "Prender todo", "on"))
+            val list = mutableListOf(mk("bye", "Me voy", "bye"), mk("off", "Apagar todo", "off"), mk("on", "Prender todo", "on"))
             firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i") }
             sm.dynamicShortcuts = list
             Store.putString("sc_sig", sig)
@@ -162,6 +177,7 @@ class ShortcutActivity : Activity() {
         val all = Widgets.load(ctx, "widget_all").firstOrNull()
         val list = Widgets.load(ctx)
         val res: Pair<String?, (() -> String)?> = when {
+            a == "bye" -> "Me voy: apagando todo…" to { meVoyBg(ctx); "Listo: todo apagado y la aspiradora limpiando" }
             a == "off" && all != null -> "Apagando todo…" to { Widgets.apply(ctx, all, false); "Todo apagado" }
             a == "on" && all != null -> "Prendiendo todo…" to { Widgets.apply(ctx, all, true); "Todo prendido" }
             a.startsWith("t") -> {

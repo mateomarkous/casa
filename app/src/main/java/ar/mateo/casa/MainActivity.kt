@@ -10,6 +10,12 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,8 +75,9 @@ sealed class Screen {
 object Nav {
     val stack = mutableListOf<Screen>()
     val current = mutableStateOf<Screen>(Screen.Home)
-    fun go(s: Screen) { stack += current.value; current.value = s }
-    fun back(): Boolean { if (stack.isEmpty()) return false; current.value = stack.removeAt(stack.lastIndex); return true }
+    var forward = true
+    fun go(s: Screen) { forward = true; stack += current.value; current.value = s }
+    fun back(): Boolean { if (stack.isEmpty()) return false; forward = false; current.value = stack.removeAt(stack.lastIndex); return true }
 }
 
 class MainActivity : ComponentActivity() {
@@ -110,17 +117,28 @@ fun AppRoot() {
         if (!logged) { LoginScreen(); return@Box }
         val screen by Nav.current
         BackHandler(enabled = Nav.stack.isNotEmpty()) { Nav.back() }
-        when (val s = screen) {
-            Screen.Home -> HomeScreen()
-            is Screen.DeviceDetail -> DeviceScreen(s.id)
-            is Screen.EditSchedule -> ScheduleEditor(s.deviceId, s.existing)
-            Screen.Settings -> SettingsScreen()
-            Screen.AddAccount -> LoginScreen(adding = true)
-            is Screen.Folder -> FolderScreen(s.id)
-            is Screen.FolderAdd -> FolderAddScreen(s.id)
+        AnimatedContent(
+            targetState = screen,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val dir = if (Nav.forward) 1 else -1
+                (slideInHorizontally(tween(280)) { w -> dir * w / 5 } + fadeIn(tween(280))) togetherWith fadeOut(tween(160))
+            },
+            label = "nav",
+        ) { s ->
+            when (s) {
+                Screen.Home -> HomeScreen()
+                is Screen.DeviceDetail -> DeviceScreen(s.id)
+                is Screen.EditSchedule -> ScheduleEditor(s.deviceId, s.existing)
+                Screen.Settings -> SettingsScreen()
+                Screen.AddAccount -> LoginScreen(adding = true)
+                is Screen.Folder -> FolderScreen(s.id)
+                is Screen.FolderAdd -> FolderAddScreen(s.id)
+            }
         }
         // Actualiza el estado cada 8 s mientras la app está abierta.
-        LaunchedEffect(Unit) { while (true) { delay(8000); Casa.refresh() } }
+        val ctx = LocalContext.current
+        LaunchedEffect(Unit) { while (true) { PhoneCharge.read(ctx); delay(8000); Casa.refresh() } }
     }
 }
 
@@ -386,6 +404,7 @@ fun SettingsScreen() {
             }
         }
         AvisosCard()
+        ChargerCard()
         ExactAlarmHint()
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -473,6 +492,7 @@ fun AvisosCard() {
                 Triple("vac", "La aspiradora terminó", "Cuando vuelve a la base"),
                 Triple("long", "Algo quedó prendido", "Si un equipo lleva mucho tiempo prendido"),
                 Triple("maint", "Mantenimiento", "Cepillos o filtro por cambiar"),
+                Triple("lowbat", "Aspiradora sin batería", "Si queda afuera con poca batería, la mando a cargar"),
             ).forEach { (k, t, sub) ->
                 val v = remember(tick) { Watcher.on(k) }
                 Row(verticalAlignment = Alignment.CenterVertically) {

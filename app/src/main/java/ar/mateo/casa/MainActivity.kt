@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (Casa.loggedIn.value) Casa.refresh(full = Casa.devices.isEmpty())
         Schedules.armAll(this)
+        try { Watcher.arm(this) } catch (_: Throwable) {}
     }
 }
 
@@ -384,6 +385,7 @@ fun SettingsScreen() {
                 Text("Automático sigue el modo del celular.", color = C.Sub, fontSize = 13.sp)
             }
         }
+        AvisosCard()
         ExactAlarmHint()
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -453,6 +455,38 @@ fun GoogleHomeCard() {
                     working = false
                     msg = err
                     if (err == null) Casa.refresh(full = true)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun AvisosCard() {
+    var tick by remember { mutableIntStateOf(0) }
+    CardBox(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Avisos", color = C.Text, fontWeight = FontWeight.SemiBold)
+            Text("Te llegan al celular aunque la app esté cerrada (revisa cada 15 minutos).", color = C.Sub, fontSize = 13.sp)
+            listOf(
+                Triple("vac", "La aspiradora terminó", "Cuando vuelve a la base"),
+                Triple("long", "Algo quedó prendido", "Si un equipo lleva mucho tiempo prendido"),
+                Triple("maint", "Mantenimiento", "Cepillos o filtro por cambiar"),
+            ).forEach { (k, t, sub) ->
+                val v = remember(tick) { Watcher.on(k) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t, color = C.Text, fontSize = 15.sp)
+                        Text(sub, color = C.Sub, fontSize = 13.sp)
+                    }
+                    ToggleSwitch(v) { Watcher.set(k, it); tick++ }
+                }
+            }
+            if (remember(tick) { Watcher.on("long") }) {
+                Text("Avisarme después de", color = C.Sub, fontSize = 13.sp)
+                Segmented(listOf("2" to "2 h", "3" to "3 h", "5" to "5 h", "8" to "8 h"), remember(tick) { Watcher.longHours.toString() }, C.Amber) {
+                    Watcher.longHours = it.toInt(); tick++
                 }
             }
         }

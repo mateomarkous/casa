@@ -670,16 +670,7 @@ private fun JobPanel(d: Device) {
     val suc = d.suctionOn()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val job = d.currentJob()
-    SectionLabel("Qué querés que haga")
-    if (jobs.size < 2) {
-        CardBox(Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Barrer, trapear o ambas", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("Tu modelo no deja cambiar esto desde otras apps: solo se elige en la app Tuya, y la aspiradora recuerda lo último que elegiste. Desde acá sí manejás la succión y el agua.",
-                    color = C.Sub, fontSize = 14.sp)
-            }
-        }
-    }
+    SectionLabel(if (jobs.size > 1) "Qué querés que haga" else "Preferencias")
     if (jobs.isEmpty() && water.isEmpty() && suc.isEmpty()) return
     if (jobs.size > 1) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

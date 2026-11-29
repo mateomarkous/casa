@@ -356,6 +356,7 @@ object Widgets {
         }.take(MAX)
         val all = byKey.values.filter { it.code != null }
         Store.putString("widget", toJson(entries))
+        Shortcuts.update(ctx, entries)
         Store.putString("widget_all", toJson(listOf(Entry("Todo", "bolt", "blue", all.any { it.on }, all.map { it.target() }))))
         refreshAll(ctx)
     }
@@ -399,6 +400,15 @@ object Widgets {
         }
         if (!known) anyOn = e.on
         val target = !anyOn
+        apply(ctx, e, target)
+        return target
+    }
+
+    /** Prende (true) o apaga (false) todo lo de una entrada. */
+    fun apply(ctx: Context, e: Entry, target: Boolean) {
+        val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
+        val google = e.targets.filter { it.dev.startsWith(GHome.PREFIX) }
+        val apis = Casa.allApis(ctx)
         tuya.groupBy { it.dev }.forEach { (dev, ts) ->
             for (api in apis) {
                 try { api.send(dev, ts.map { it.code to target }); break } catch (_: Exception) {}
@@ -407,7 +417,6 @@ object Widgets {
         google.forEach { t ->
             try { kotlinx.coroutines.runBlocking { GHome.apply(ctx, t.dev, listOf(t.code to target), !target) } } catch (_: Throwable) {}
         }
-        return target
     }
 
     fun refreshAll(ctx: Context) {

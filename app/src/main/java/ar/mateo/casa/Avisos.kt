@@ -1,0 +1,183 @@
+package ar.mateo.casa
+
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
+import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import kotlin.concurrent.thread
+
+// ---------------- Avisos al celular ----------------
+
+object Watcher {
+    private const val CHANNEL = "avisos"
+    private val CLEANING = setOf("cleaning", "smart_clean", "wall_clean", "spot_clean", "goto_charge", "smart", "random", "spiral")
+    private val DONE = setOf("charging", "charge_done", "standby", "fully_charged", "sleep")
+
+    fun on(key: String, def: Boolean = true) = Store.getString("av_$key")?.let { it == "1" } ?: def
+    fun set(key: String, v: Boolean) = Store.putString("av_$key", if (v) "1" else "0")
+    var longHours: Int
+        get() = Store.getString("av_long_h")?.toIntOrNull() ?: 5
+        set(v) = Store.putString("av_long_h", v.toString())
+
+    /** Revisa cada 15 minutos aunque la app esté cerrada. */
+    fun arm(ctx: Context) {
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val pi = PendingIntent.getBroadcast(ctx, 7001, Intent(ctx, WatchReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 15 * 60_000L,
+            AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi)
+    }
+
+    @Synchronized
+    fun check(ctx: Context, devices: List<Device>) {
+        Store.init(ctx)
+        val now = System.currentTimeMillis()
+        for (d in devices) {
+            if (!d.online) continue
+            if (d.kind() == Kind.VACUUM) {
+                val st = d.str("status") ?: continue
+                val prev = Store.getString("av_st_${d.id}")
+                if (on("vac") && prev != null && prev in CLEANING && st in DONE)
+                    notify(ctx, d.id.hashCode(), "${d.name} terminó de limpiar", "Ya está en la base cargando.")
+                if (prev != st) Store.putString("av_st_${d.id}", st)
+                // Mantenimiento
+                d.consumables().forEach { c ->
+                    val k = "av_m_${d.id}_${c.code}"
+                    if (c.percent < 15 && Store.getString(k) != "1") {
+                        if (on("maint")) notify(ctx, k.hashCode(), "${d.name}: cambiar ${c.name.lowercase()}",
+                            "Le queda ${c.percent}% de vida útil.")
+                        Store.putString(k, "1")
+                    } else if (c.percent >= 50 && Store.getString(k) == "1") Store.putString(k, "0")
+                }
+                continue
+            }
+            // Prendido hace mucho
+            val pcs = d.powerCodes()
+            pcs.forEachIndexed { i, code ->
+                val key = if (pcs.size > 1) "${d.id}#$code" else d.id
+                val sinceK = "av_on_$key"
+                if (d.bool(code) == true) {
+                    val since = Store.getString(sinceK)?.toLongOrNull() ?: now.also { Store.putString(sinceK, it.toString()) }
+                    val limit = longHours * 3600_000L
+                    if (now - since >= limit && Store.getString("av_nt_$key") != since.toString()) {
+                        val label = if (pcs.size > 1) d.switchName(code, i, pcs.size) else d.name
+                        if (on("long")) notify(ctx, key.hashCode(), "$label sigue prendido",
+                            "Lleva ${(now - since) / 3600_000L} h prendido. Tocá para abrir Casa.")
+                        Store.putString("av_nt_$key", since.toString())
+                    }
+                } else if (Store.getString(sinceK) != null) {
+                    Store.putString(sinceK, "")
+                }
+            }
+        }
+    }
+
+    private fun notify(ctx: Context, id: Int, title: String, text: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Avisos", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(id, n) } catch (_: SecurityException) {}
+    }
+}
+
+/** Se despierta cada 15 min, lee cómo están los equipos y avisa si hace falta. */
+class WatchReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx0: Context, intent: Intent) {
+        val ctx = ctx0.applicationContext
+        val pr = goAsync()
+        thread {
+            try {
+                Store.init(ctx)
+                val cached = DeviceCache.read().filter { !it.id.startsWith(GHome.PREFIX) }
+                if (cached.isEmpty()) return@thread
+                val homes = cached.associate { it.id to it.homeId }
+                val fresh = mutableMapOf<String, Device>()
+                for (api in Casa.allApis(ctx)) {
+                    try { api.devicesById(cached.map { it.id }) { homes[it] ?: "" }.forEach { fresh[it.id] = it } } catch (_: Exception) {}
+                }
+                if (fresh.isEmpty()) return@thread
+                val merged = cached.mapNotNull { c -> fresh[c.id]?.let { f -> c.copy(status = f.status, online = f.online) } }
+                Watcher.check(ctx, merged)
+            } catch (_: Throwable) {
+            } finally { pr.finish() }
+        }
+    }
+}
+
+// ---------------- Atajos (mantener apretado el ícono) ----------------
+
+object Shortcuts {
+    fun update(ctx: Context, entries: List<Widgets.Entry>) {
+        try {
+            val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
+            val firsts = entries.take(2)
+            val sig = firsts.joinToString { it.name }
+            if (Store.getString("sc_sig") == sig && sm.dynamicShortcuts.isNotEmpty()) return
+            fun mk(id: String, label: String, act: String) = ShortcutInfo.Builder(ctx, id)
+                .setShortLabel(label.take(25))
+                .setLongLabel(label)
+                .setIcon(Icon.createWithResource(ctx, R.mipmap.ic_launcher))
+                .setIntent(Intent(ctx, ShortcutActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("a", act)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                .build()
+            val list = mutableListOf(mk("off", "Apagar todo", "off"), mk("on", "Prender todo", "on"))
+            firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i") }
+            sm.dynamicShortcuts = list
+            Store.putString("sc_sig", sig)
+        } catch (_: Throwable) {}
+    }
+}
+
+/** Pantalla invisible: hace la acción del atajo y se cierra. */
+class ShortcutActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val ctx = applicationContext
+        Store.init(ctx)
+        val a = intent.getStringExtra("a") ?: run { finish(); return }
+        val all = Widgets.load(ctx, "widget_all").firstOrNull()
+        val list = Widgets.load(ctx)
+        val res: Pair<String?, (() -> String)?> = when {
+            a == "off" && all != null -> "Apagando todo…" to { Widgets.apply(ctx, all, false); "Todo apagado" }
+            a == "on" && all != null -> "Prendiendo todo…" to { Widgets.apply(ctx, all, true); "Todo prendido" }
+            a.startsWith("t") -> {
+                val e = list.getOrNull(a.drop(1).toIntOrNull() ?: -1)
+                if (e == null) null to null
+                else e.name to { if (Widgets.toggle(ctx, e)) "${e.name}: prendido" else "${e.name}: apagado" }
+            }
+            else -> null to null
+        }
+        val label = res.first
+        val job = res.second
+        if (job == null) {
+            Toast.makeText(ctx, "Abrí Casa una vez para que los atajos se actualicen", Toast.LENGTH_SHORT).show()
+            finish(); return
+        }
+        Toast.makeText(ctx, label, Toast.LENGTH_SHORT).show()
+        Haptics.tick(ctx)
+        thread {
+            val r = try { job() } catch (_: Throwable) { "No se pudo, probá de nuevo" }
+            runOnUiThread { Toast.makeText(ctx, r, Toast.LENGTH_SHORT).show(); Widgets.refreshAll(ctx) }
+        }
+        finish()
+    }
+}

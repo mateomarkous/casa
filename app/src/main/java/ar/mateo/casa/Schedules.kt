@@ -242,5 +242,8 @@ class AlarmReceiver : BroadcastReceiver() {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent) { Schedules.armAll(ctx.applicationContext) }
+    override fun onReceive(ctx: Context, intent: Intent) {
+        Schedules.armAll(ctx.applicationContext)
+        try { Store.init(ctx); Watcher.arm(ctx.applicationContext) } catch (_: Throwable) {}
+    }
 }

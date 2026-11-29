@@ -183,6 +183,8 @@ object Casa {
                 if (wantScenes) { scenes.clear(); scenes.addAll(sc) }
                 loading.value = false
                 if (failed.isEmpty()) DeviceCache.save()
+                val snap = list.toList()
+                appCtx?.let { c -> io.execute { Watcher.check(c, snap) } }
                 val e = err
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
                 if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
@@ -315,11 +317,15 @@ object DeviceCache {
         } catch (_: Exception) {}
     }
 
-    fun load() {
-        try {
-            val raw = Store.getString("cache_devices") ?: return
+    /** Lee la lista guardada sin tocar la pantalla (para trabajos en segundo plano). */
+    fun read(): List<Device> = try {
+        val raw = Store.getString("cache_devices")
+        if (raw == null) emptyList() else parse(raw)
+    } catch (_: Exception) { emptyList() }
+
+    private fun parse(raw: String): List<Device> {
             val arr = kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonArray
-            val list = arr.map { e ->
+            return arr.map { e ->
                 val o = e.jsonObject
                 Device(
                     id = o["id"].txt()!!, name = o["name"].txt() ?: "", category = o["cat"].txt() ?: "",
@@ -329,6 +335,12 @@ object DeviceCache {
                     room = o["room"].txt()?.ifEmpty { null }, account = o["acc"].txt()?.toIntOrNull() ?: 0,
                 )
             }
+    }
+
+    fun load() {
+        try {
+            val list = read()
+            if (list.isEmpty()) return
             list.forEach { Casa.devices[it.id] = it }
             Casa.order.clear(); Casa.order.addAll(list.map { it.id })
             Store.getString("cache_homes")?.let { h ->

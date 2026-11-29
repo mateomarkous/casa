@@ -711,7 +711,7 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                     val cleaning = d.vacuumCleaning()
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(if (cleaning) Color.White else tint.solid)
+                        Modifier.size(36.dp).clip(CircleShape).background(if (cleaning) tint.solid else C.Card2)
                             .clickable {
                                 Haptics.tick(ctx)
                                 if (cleaning) {
@@ -725,7 +725,7 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { PowerGlyph(Modifier.size(14.dp), if (cleaning) tint.solid else C.OnAccent) }
+                    ) { PowerGlyph(Modifier.size(14.dp), if (cleaning) C.OnAccent else C.Sub) }
                     Spacer(Modifier.width(8.dp))
                 }
                 Box(

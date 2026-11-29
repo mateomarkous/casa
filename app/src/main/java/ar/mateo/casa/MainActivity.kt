@@ -405,6 +405,7 @@ fun SettingsScreen() {
         }
         AvisosCard()
         ChargerCard()
+        PanelCard()
         ExactAlarmHint()
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

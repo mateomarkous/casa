@@ -53,8 +53,58 @@
         <service
             android:name=".CasaTile"
             android:exported="true"
-            android:icon="@drawable/ic_notif"
-            android:label="Casa"
+            android:icon="@drawable/ic_qs_home"
+            android:label="Apagar todo"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".MeVoyTile"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_bye"
+            android:label="Me voy"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".VacTile"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_vac"
+            android:label="Aspiradora"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".Fav1Tile"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_star"
+            android:label="Favorito 1"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".Fav2Tile"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_star"
+            android:label="Favorito 2"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".Fav3Tile"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_star"
+            android:label="Favorito 3"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

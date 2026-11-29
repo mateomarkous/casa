@@ -47,6 +47,24 @@ fun Device.vacuumCleaning(): Boolean {
     val st = str("status") ?: ""
     return bool("power_go") == true && st !in listOf("charging", "charge_done", "standby", "sleep", "paused", "pause", "goto_charge", "fully_charged")
 }
+/** Errores activos de la aspiradora (dato "fault", bit a bit). */
+fun Device.faults(): List<String> {
+    val v = num("fault") ?: return emptyList()
+    if (v == 0L) return emptyList()
+    val names = mapOf(
+        "edge_sweep" to "Cepillo lateral trabado", "middle_sweep" to "Cepillo central trabado",
+        "left_wheel" to "Rueda izquierda trabada", "right_wheel" to "Rueda derecha trabada",
+        "garbage_box" to "Falta el depósito de basura", "land_check" to "Sensor de piso: levantada o sensores sucios",
+        "collision" to "Paragolpes trabado", "give_up" to "No encontró la base", "low_power" to "Batería muy baja",
+        "fan" to "Problema en el motor de succión", "dwheel" to "Rueda trabada", "uwheel" to "Rueda delantera trabada",
+        "trapped" to "Quedó atascada", "shut_down" to "Se apagó sola",
+    )
+    val labels = statusSpecs["fault"]?.values?.let { txt ->
+        Regex("\"label\"\\s*:\\s*\\[([^\\]]*)\\]").find(txt)?.groupValues?.get(1)
+            ?.split(",")?.map { it.trim().trim('"') }
+    } ?: names.keys.toList()
+    return labels.mapIndexedNotNull { i, l -> if ((v shr i) and 1L == 1L) names[l] ?: l else null }
+}
 fun Device.battery(): Long? = num("battery_percentage") ?: num("electricity_left") ?: num("residual_electricity")
 
 /** Códigos que ya tienen su propio control en la pantalla del equipo. */
@@ -74,7 +92,7 @@ private val LABELS = mapOf(
     // estados
     "charging" to "Cargando", "charge_done" to "Carga completa", "fully_charged" to "Carga completa", "cleaning" to "Limpiando",
     "goto_charge" to "Volviendo a la base", "paused" to "En pausa", "pause" to "En pausa", "sleep" to "Durmiendo",
-    "working" to "Limpiando", "fault" to "Con error", "smart_clean" to "Limpiando", "wall_clean" to "Limpiando bordes",
+    "working" to "Limpiando", "fault" to "Con error", "fresh" to "Máx", "max" to "Máx", "smart_clean" to "Limpiando", "wall_clean" to "Limpiando bordes",
     "spot_clean" to "Limpieza puntual", "fully_charge" to "Carga completa", "chargecompleted" to "Carga completa", "docking" to "Volviendo a la base", "mop_clean" to "Fregando",
     // direcciones
     "forward" to "Adelante", "backward" to "Atrás", "turn_left" to "Izquierda", "turn_right" to "Derecha", "stop" to "Parar",

@@ -724,7 +724,7 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
         Spacer(Modifier.weight(1f))
         Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
-        Text(if (vac) it.dev.str("status")?.let { s -> label(s) } ?: it.status() else it.status(),
+        Text(if (vac) it.dev.faults().firstOrNull() ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status() else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

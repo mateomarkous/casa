@@ -305,7 +305,26 @@ private fun VacuumPanel(d: Device) {
                 Text(stLabel, color = C.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 10.dp, start = 20.dp, end = 20.dp))
                 if (bat != null) Text("$bat% de batería", color = C.Sub, fontSize = 14.sp)
+                if (cleaning) {
+                    val a = d.num("clean_area")?.let { formatValue(d.statusSpecs["clean_area"], it) }
+                    val t = d.num("clean_time")?.let { "$it min" }
+                    listOfNotNull(a, t).takeIf { it.isNotEmpty() }?.let {
+                        Text(it.joinToString(" · "), color = C.Teal, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
             }
+        }
+    }
+
+    // Errores que informa la aspiradora
+    val faults = d.faults()
+    if (faults.isNotEmpty()) {
+        Column(
+            Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(C.Red.copy(alpha = 0.12f)).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Necesita ayuda", color = C.Red, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            faults.forEach { Text(it, color = C.Text, fontSize = 14.sp) }
         }
     }
 

@@ -101,6 +101,21 @@ object Watcher {
             }
         }
         try { PhoneCharge.check(ctx, devices) } catch (_: Throwable) {}
+        try { Widgets.sync(ctx, devices) } catch (_: Throwable) {}
+    }
+
+    /** Equipos guardados con su estado recién pedido a la nube (para trabajos sin la app abierta). */
+    fun fresh(ctx: Context): List<Device>? {
+        Store.init(ctx)
+        val cached = DeviceCache.read().filter { !it.id.startsWith(GHome.PREFIX) }
+        if (cached.isEmpty()) return null
+        val homes = cached.associate { it.id to it.homeId }
+        val fresh = mutableMapOf<String, Device>()
+        for (api in Casa.allApis(ctx)) {
+            try { api.devicesById(cached.map { it.id }) { homes[it] ?: "" }.forEach { fresh[it.id] = it } } catch (_: Exception) {}
+        }
+        if (fresh.isEmpty()) return null
+        return cached.mapNotNull { c -> fresh[c.id]?.let { f -> c.copy(status = f.status, online = f.online) } }
     }
 
     fun notify(ctx: Context, id: Int, title: String, text: String) {
@@ -127,15 +142,7 @@ class WatchReceiver : BroadcastReceiver() {
         thread {
             try {
                 Store.init(ctx)
-                val cached = DeviceCache.read().filter { !it.id.startsWith(GHome.PREFIX) }
-                if (cached.isEmpty()) return@thread
-                val homes = cached.associate { it.id to it.homeId }
-                val fresh = mutableMapOf<String, Device>()
-                for (api in Casa.allApis(ctx)) {
-                    try { api.devicesById(cached.map { it.id }) { homes[it] ?: "" }.forEach { fresh[it.id] = it } } catch (_: Exception) {}
-                }
-                if (fresh.isEmpty()) return@thread
-                val merged = cached.mapNotNull { c -> fresh[c.id]?.let { f -> c.copy(status = f.status, online = f.online) } }
+                val merged = Watcher.fresh(ctx) ?: return@thread
                 Watcher.check(ctx, merged)
             } catch (_: Throwable) {
             } finally { pr.finish() }

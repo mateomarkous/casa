@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -338,9 +339,11 @@ object Haptics {
 /** Lo que muestran el widget y el botón de la cortina, guardado para usarlo sin abrir la app. */
 object Widgets {
     data class Target(val dev: String, val code: String, val home: String)
-    data class Entry(val name: String, val icon: String, val tint: String, val on: Boolean, val targets: List<Target>)
+    /** vac = la aspiradora (tocar: limpiar o volver a la base). sub = la línea de estado chiquita. */
+    data class Entry(val name: String, val icon: String, val tint: String, val on: Boolean, val targets: List<Target>, val sub: String = "", val vac: Boolean = false)
 
     private const val MAX = 6
+    const val VAC = "__vac"
 
     /** Lo llama la app cada vez que cambia algo en la pantalla principal. */
     fun publish(ctx: Context, rootKeys: List<String>, byKey: Map<String, Item>) {
@@ -348,27 +351,83 @@ object Widgets {
             if (Layout.isFolder(k)) {
                 val f = Layout.folders[Layout.fid(k)] ?: return@mapNotNull null
                 val its = f.items.mapNotNull { byKey[it] }.filter { it.code != null }
-                if (its.isEmpty()) null else Entry(f.name, "star", Looks.tint(k, null).id, its.any { it.on }, its.map { it.target() })
+                if (its.isEmpty()) null else {
+                    val n = its.count { it.on }
+                    Entry(f.name, Looks.icon(k) ?: "star", Looks.tint(k, null).id, n > 0, its.map { it.target() }, folderSub(n, its.size))
+                }
             } else {
-                val it = byKey[k]?.takeIf { it.code != null } ?: return@mapNotNull null
-                Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.on, listOf(it.target()))
+                val it = byKey[k] ?: return@mapNotNull null
+                when {
+                    it.kind == Kind.VACUUM -> Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.dev.vacuumCleaning(),
+                        listOf(Target(it.dev.id, VAC, it.dev.homeId)), vacSub(it.dev), vac = true)
+                    it.code != null -> Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.on, listOf(it.target()), itemSub(it.dev, it.code, it.on))
+                    else -> null
+                }
             }
         }.take(MAX)
         val all = byKey.values.filter { it.code != null }
-        Store.putString("widget", toJson(entries))
+        save(ctx, "widget", entries)
         Shortcuts.update(ctx, entries)
-        Store.putString("widget_all", toJson(listOf(Entry("Todo", "bolt", "blue", all.any { it.on }, all.map { it.target() }))))
+        save(ctx, "widget_all", listOf(Entry("Todo", "bolt", "blue", all.any { it.on }, all.map { it.target() })))
         refreshAll(ctx)
     }
 
     private fun Item.target() = Target(dev.id, code!!, dev.homeId)
 
-    private fun toJson(l: List<Entry>) = JsonArray(l.map { e ->
-        JsonObject(mapOf(
-            "n" to JsonPrimitive(e.name), "i" to JsonPrimitive(e.icon), "c" to JsonPrimitive(e.tint), "o" to JsonPrimitive(e.on),
-            "t" to JsonArray(e.targets.map { t -> JsonArray(listOf(JsonPrimitive(t.dev), JsonPrimitive(t.code), JsonPrimitive(t.home))) }),
-        ))
-    }).toString()
+    private fun folderSub(n: Int, total: Int) = when { n == 0 -> "Apagado"; n == total -> if (total == 1) "Prendido" else "Todos prendidos"; else -> "$n de $total prendidos" }
+
+    private fun itemSub(d: Device, code: String, on: Boolean): String {
+        val cd = d.countdownFor(code)?.let { d.num(it) } ?: 0L
+        return when {
+            !d.online -> "Sin conexión"
+            cd > 0 -> (if (on) "Se apaga en " else "Se prende en ") + fmtDuration(cd)
+            on -> "Prendido"
+            else -> "Apagado"
+        }
+    }
+
+    private fun vacSub(d: Device): String {
+        if (!d.online) return "Sin conexión"
+        d.faults().firstOrNull()?.let { return it }
+        val st = d.str("status")?.let { label(it) } ?: if (d.vacuumCleaning()) "Limpiando" else "En espera"
+        return d.battery()?.let { "$st · $it%" } ?: st
+    }
+
+    /** Actualiza el estado del widget con los equipos recién leídos (lo llaman la app y los avisos). */
+    fun sync(ctx: Context, devices: List<Device>) {
+        val byId = devices.associateBy { it.id }
+        fun upd(e: Entry): Entry {
+            if (e.vac) {
+                val d = byId[e.targets.first().dev] ?: return e
+                return e.copy(on = d.vacuumCleaning(), sub = vacSub(d))
+            }
+            val known = e.targets.filter { byId.containsKey(it.dev) }
+            if (known.isEmpty()) return e
+            val states = known.map { t -> byId[t.dev]!!.bool(t.code) == true }
+            val on = states.any { it }
+            val sub = if (e.targets.size == 1) itemSub(byId[known[0].dev]!!, known[0].code, on) else folderSub(states.count { it }, e.targets.size)
+            return e.copy(on = on, sub = sub)
+        }
+        val list = load(ctx)
+        val all = load(ctx, "widget_all")
+        val nl = list.map { upd(it) }
+        val na = all.map { upd(it) }
+        if (nl == list && na == all) return
+        save(ctx, "widget", nl)
+        save(ctx, "widget_all", na)
+        refreshAll(ctx)
+    }
+
+    fun save(ctx: Context, key: String, l: List<Entry>) {
+        Store.init(ctx)
+        Store.putString(key, JsonArray(l.map { e ->
+            JsonObject(mapOf(
+                "n" to JsonPrimitive(e.name), "i" to JsonPrimitive(e.icon), "c" to JsonPrimitive(e.tint), "o" to JsonPrimitive(e.on),
+                "s" to JsonPrimitive(e.sub), "v" to JsonPrimitive(e.vac),
+                "t" to JsonArray(e.targets.map { t -> JsonArray(listOf(JsonPrimitive(t.dev), JsonPrimitive(t.code), JsonPrimitive(t.home))) }),
+            ))
+        }).toString())
+    }
 
     fun load(ctx: Context, key: String = "widget"): MutableList<Entry> {
         Store.init(ctx)
@@ -378,17 +437,30 @@ object Widgets {
                 val o = e.jsonObject
                 Entry(o["n"]!!.jsonPrimitive.content, o["i"]!!.jsonPrimitive.content, o["c"]!!.jsonPrimitive.content,
                     o["o"]!!.jsonPrimitive.content == "true",
-                    o["t"]!!.jsonArray.map { t -> val a = t.jsonArray; Target(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, a[2].jsonPrimitive.content) })
+                    o["t"]!!.jsonArray.map { t -> val a = t.jsonArray; Target(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, a[2].jsonPrimitive.content) },
+                    o["s"]?.jsonPrimitive?.content ?: "", o["v"]?.jsonPrimitive?.content == "true")
             }.toMutableList()
         } catch (_: Exception) { mutableListOf() }
     }
 
     /** Prende o apaga una entrada leyendo antes cómo está de verdad. Devuelve el estado nuevo. */
     fun toggle(ctx: Context, e: Entry): Boolean {
-        val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
-        val google = e.targets.filter { it.dev.startsWith(GHome.PREFIX) }
         val apis = Casa.allApis(ctx)
-        // estado real
+        if (e.vac) {
+            val t = e.targets.first()
+            var d: Device? = null
+            for (api in apis) {
+                try { d = api.devicesById(listOf(t.dev)) { t.home }.firstOrNull(); if (d != null) break } catch (_: Exception) {}
+            }
+            // las funciones (modo, base) vienen de la copia guardada
+            val full = DeviceCache.read().firstOrNull { it.id == t.dev }?.let { c -> d?.let { c.copy(status = it.status, online = it.online) } ?: c } ?: return e.on
+            return if (full.vacuumCleaning()) {
+                full.vacuumDockCmd()?.let { Bg.send(ctx, full.id, listOf(it)) }; false
+            } else {
+                full.autoStartCmds()?.let { Bg.send(ctx, full.id, it) }; true
+            }
+        }
+        val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
         var anyOn = false
         var known = false
         val homes = tuya.associate { it.dev to it.home }
@@ -406,7 +478,7 @@ object Widgets {
 
     /** Prende (true) o apaga (false) todo lo de una entrada. */
     fun apply(ctx: Context, e: Entry, target: Boolean) {
-        val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
+        val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) && it.code != VAC }
         val google = e.targets.filter { it.dev.startsWith(GHome.PREFIX) }
         val apis = Casa.allApis(ctx)
         tuya.groupBy { it.dev }.forEach { (dev, ts) ->
@@ -428,25 +500,57 @@ object Widgets {
         } catch (_: Throwable) {}
     }
 
-    private val BTN = intArrayOf(R.id.w0, R.id.w1, R.id.w2, R.id.w3, R.id.w4, R.id.w5)
+    /** Dibuja un ícono de la app como imagen para el widget. */
+    private fun iconBitmap(name: String, color: Color): android.graphics.Bitmap {
+        val px = 96
+        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = androidx.compose.ui.graphics.Canvas(bmp.asImageBitmap())
+        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+            androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvas, Size(px.toFloat(), px.toFloat()),
+        ) { drawIcon(name, color) }
+        return bmp
+    }
 
     fun views(ctx: Context): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_casa)
         val list = load(ctx)
-        BTN.forEachIndexed { i, id ->
-            val e = list.getOrNull(i)
-            if (e == null) { rv.setViewVisibility(id, android.view.View.INVISIBLE); return@forEachIndexed }
-            rv.setViewVisibility(id, android.view.View.VISIBLE)
-            rv.setTextViewText(id, e.name)
-            rv.setInt(id, "setBackgroundResource", if (e.on) bgFor(e.tint) else R.drawable.w_off)
-            rv.setTextColor(id, if (e.on) 0xFFFFFFFF.toInt() else 0xFFE8E8EC.toInt())
-            val pi = PendingIntent.getBroadcast(ctx, 100 + i,
-                Intent(ctx, CasaWidget::class.java).setAction(ACTION).putExtra("i", i),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            rv.setOnClickPendingIntent(id, pi)
+        rv.removeAllViews(R.id.wrows)
+        val onN = list.count { it.on }
+        rv.setTextViewText(R.id.wsum, when { list.isEmpty() -> ""; onN == 0 -> "Todo apagado"; onN == 1 -> "1 prendido"; else -> "$onN prendidos" })
+        rv.setViewVisibility(R.id.wempty, if (list.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE)
+        val cols = when (list.size) { 1 -> 1; 2, 4 -> 2; else -> 3 }
+        list.chunked(cols).forEachIndexed { r, rowItems ->
+            val row = RemoteViews(ctx.packageName, R.layout.widget_row)
+            for (c in 0 until cols) {
+                val i = r * cols + c
+                val e = rowItems.getOrNull(c)
+                val tile = RemoteViews(ctx.packageName, R.layout.widget_tile)
+                if (e == null) {
+                    tile.setViewVisibility(R.id.wt, android.view.View.INVISIBLE)
+                } else {
+                    val tint = Looks.tints.firstOrNull { it.id == e.tint } ?: Looks.tints[0]
+                    tile.setInt(R.id.wt, "setBackgroundResource", if (e.on) bgFor(e.tint) else R.drawable.w_off)
+                    tile.setImageViewBitmap(R.id.wticon, iconBitmap(e.icon, if (e.on) Color.White else tint.solid))
+                    tile.setInt(R.id.wtdot, "setBackgroundResource", if (e.on) R.drawable.w_dot_on else R.drawable.w_dot_off)
+                    tile.setTextViewText(R.id.wtname, e.name)
+                    tile.setTextColor(R.id.wtname, if (e.on) 0xFFFFFFFF.toInt() else 0xFFF2F2F5.toInt())
+                    tile.setTextViewText(R.id.wtsub, e.sub.ifBlank { if (e.on) "Prendido" else "Apagado" })
+                    tile.setTextColor(R.id.wtsub, if (e.on) 0xD9FFFFFF.toInt() else 0xFF9A9AA6.toInt())
+                    val pi = PendingIntent.getBroadcast(ctx, 100 + i,
+                        Intent(ctx, CasaWidget::class.java).setAction(ACTION).putExtra("i", i),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    tile.setOnClickPendingIntent(R.id.wt, pi)
+                }
+                row.addView(R.id.wrow, tile)
+            }
+            rv.addView(R.id.wrows, row)
         }
         val open = PendingIntent.getActivity(ctx, 99, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         rv.setOnClickPendingIntent(R.id.wtitle, open)
+        rv.setOnClickPendingIntent(R.id.wempty, open)
+        val refresh = PendingIntent.getBroadcast(ctx, 98, Intent(ctx, CasaWidget::class.java).setAction(REFRESH),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        rv.setOnClickPendingIntent(R.id.wrefresh, refresh)
         return rv
     }
 
@@ -456,45 +560,51 @@ object Widgets {
     }
 
     const val ACTION = "ar.mateo.casa.WIDGET_TOGGLE"
+    const val REFRESH = "ar.mateo.casa.WIDGET_REFRESH"
 }
 
 class CasaWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) {
         m.updateAppWidget(ids, Widgets.views(ctx))
+        // al poner o agrandar el widget, trae el estado real
+        val pending = goAsync()
+        thread { try { Watcher.fresh(ctx.applicationContext)?.let { Widgets.sync(ctx, it) } } finally { pending.finish() } }
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
-        if (intent.action != Widgets.ACTION) return
-        val i = intent.getIntExtra("i", -1)
-        val list = Widgets.load(ctx)
-        val e = list.getOrNull(i) ?: return
-        // respuesta inmediata en pantalla, después la orden real
-        list[i] = e.copy(on = !e.on)
-        saveOn(ctx, list)
-        Haptics.tick(ctx)
-        val pending = goAsync()
-        thread {
-            try {
-                val now = Widgets.toggle(ctx, e)
-                val l2 = Widgets.load(ctx)
-                if (i < l2.size) { l2[i] = l2[i].copy(on = now); saveOn(ctx, l2) }
-            } finally { pending.finish() }
+        when (intent.action) {
+            Widgets.REFRESH -> {
+                Haptics.tick(ctx)
+                val pending = goAsync()
+                thread {
+                    try { Watcher.fresh(ctx.applicationContext)?.let { Widgets.sync(ctx, it) }; Widgets.refreshAll(ctx) }
+                    finally { pending.finish() }
+                }
+            }
+            Widgets.ACTION -> {
+                val i = intent.getIntExtra("i", -1)
+                val list = Widgets.load(ctx)
+                val e = list.getOrNull(i) ?: return
+                // respuesta inmediata en pantalla, después la orden real
+                list[i] = e.copy(on = !e.on, sub = if (e.vac) (if (e.on) "Volviendo a la base…" else "Arrancando…") else if (e.on) "Apagando…" else "Prendiendo…")
+                Widgets.save(ctx, "widget", list)
+                Widgets.refreshAll(ctx)
+                Haptics.tick(ctx)
+                val pending = goAsync()
+                thread {
+                    try {
+                        Widgets.toggle(ctx, e)
+                        Thread.sleep(2500)
+                        // confirma con el estado real de la nube
+                        Watcher.fresh(ctx.applicationContext)?.let { Widgets.sync(ctx, it) }
+                    } finally { pending.finish() }
+                }
+            }
         }
-    }
-
-    private fun saveOn(ctx: Context, l: List<Widgets.Entry>) {
-        Store.putString("widget", JsonArray(l.map { e ->
-            JsonObject(mapOf(
-                "n" to JsonPrimitive(e.name), "i" to JsonPrimitive(e.icon), "c" to JsonPrimitive(e.tint), "o" to JsonPrimitive(e.on),
-                "t" to JsonArray(e.targets.map { t -> JsonArray(listOf(JsonPrimitive(t.dev), JsonPrimitive(t.code), JsonPrimitive(t.home))) }),
-            ))
-        }).toString())
-        Widgets.refreshAll(ctx)
     }
 }
 
-/** Botón en la cortina de arriba del celular: prende o apaga todo. */
 class CasaTile : TileService() {
     override fun onStartListening() { update() }
 
@@ -517,12 +627,7 @@ class CasaTile : TileService() {
         thread {
             val now = Widgets.toggle(ctx, e)
             all[0] = e.copy(on = now)
-            Store.putString("widget_all", JsonArray(all.map { x ->
-                JsonObject(mapOf(
-                    "n" to JsonPrimitive(x.name), "i" to JsonPrimitive(x.icon), "c" to JsonPrimitive(x.tint), "o" to JsonPrimitive(x.on),
-                    "t" to JsonArray(x.targets.map { tg -> JsonArray(listOf(JsonPrimitive(tg.dev), JsonPrimitive(tg.code), JsonPrimitive(tg.home))) }),
-                ))
-            }).toString())
+            Widgets.save(ctx, "widget_all", all)
             Casa.main { update() }
         }
     }

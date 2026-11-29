@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Casa: casita azul redondeada con la puerta iluminada -->
+<!-- Casa: casita blanca con sombra suave y la puerta iluminada -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- halo suave -->
-    <path android:fillColor="#224F86FF"
-        android:pathData="M54,22 a32,32 0 1,1 -0.01,0 z" />
-    <!-- casa -->
-    <path android:fillColor="#FF4F86FF" android:strokeColor="#FF4F86FF"
-        android:strokeWidth="7" android:strokeLineJoin="round"
-        android:pathData="M54,35 L75,52 L75,74 L33,74 L33,52 Z" />
-    <!-- puerta encendida -->
-    <path android:fillColor="#FFEAF1FF"
-        android:pathData="M49,77.5 L49,63 a5,5 0 0,1 10,0 L59,77.5 Z" />
+    <group android:pivotX="54" android:pivotY="56" android:scaleX="0.68" android:scaleY="0.68">
+        <!-- sombra -->
+        <group android:translateY="2.5">
+            <path android:fillColor="#4014287A" android:strokeColor="#4014287A"
+                android:strokeWidth="7" android:strokeLineJoin="round"
+                android:pathData="M54,33 L76,50.5 L76,76 L32,76 L32,50.5 Z" />
+        </group>
+        <!-- casa -->
+        <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="7" android:strokeLineJoin="round"
+            android:pathData="M54,33 L76,50.5 L76,76 L32,76 L32,50.5 Z" />
+        <!-- puerta encendida -->
+        <path android:pathData="M48,79.5 L48,65 A6,6 0 0,1 60,65 L60,79.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear"
+                    android:startX="54" android:startY="59" android:endX="54" android:endY="79.5"
+                    android:startColor="#FFFFD66B" android:endColor="#FFFF9F2E" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

@@ -699,7 +699,11 @@ private fun JobPanel(d: Device) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (showSuction) {
                     Text("Potencia de succión", color = C.Text, fontSize = 15.sp)
-                    Segmented(suc.map { it to label(it) }, d.str("suction"), C.Teal) {
+                    // La app Tuya tiene un nivel "máximo" que la nube no declara: lo sumamos igual.
+                    val cur = d.str("suction")
+                    val sucOpts = (suc + listOfNotNull(cur?.takeIf { it !in suc && !isOff(it) }) +
+                        (if ("strong" in suc && "max" !in suc) listOf("max") else emptyList())).distinct()
+                    Segmented(sucOpts.map { it to label(it) }, cur, C.Teal) {
                         Store.putString("suction:${d.id}", it); Casa.send(d.id, "suction" to it)
                     }
                 }

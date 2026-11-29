@@ -58,22 +58,24 @@ abstract class CasaTileBase : TileService() {
     abstract fun update()
 }
 
-/** Apagar todo (solo apaga; nunca prende). */
+/** Casa: si hay algo prendido apaga todo; si está todo apagado, prende todo. */
 class CasaTile : CasaTileBase() {
     override fun update() {
         val e = Widgets.load(this, "widget_all").firstOrNull()
-        paint(if (e?.on == true) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, "Apagar todo", e?.sub?.ifBlank { null } ?: "Casa", R.drawable.ic_qs_home)
+        val sub = e?.sub?.ifBlank { null } ?: if (e?.on == true) "Algo prendido" else "Todo apagado"
+        paint(if (e?.on == true) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, "Casa", sub, R.drawable.ic_qs_home)
     }
 
     override fun onClick() {
         val all = Widgets.load(this, "widget_all")
         val e = all.firstOrNull() ?: run { toast("Abrí Casa una vez para cargar tus equipos"); return }
-        paint(Tile.STATE_INACTIVE, "Apagar todo", "Apagando…", R.drawable.ic_qs_home)
+        val target = !e.on
+        paint(if (target) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, "Casa", if (target) "Prendiendo todo…" else "Apagando todo…", R.drawable.ic_qs_home)
         val ctx = applicationContext
         thread {
-            Widgets.setPending(e.key, false)
-            Widgets.apply(ctx, e, false)
-            toast("Todo apagado")
+            Widgets.setPending(e.key, target)
+            Widgets.apply(ctx, e, target)
+            toast(if (target) "Todo prendido" else "Todo apagado")
             Widgets.settle(ctx, e.key)
             ui { update() }
         }

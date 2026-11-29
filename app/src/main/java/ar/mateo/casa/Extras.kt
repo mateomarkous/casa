@@ -358,7 +358,7 @@ object Widgets {
             } else {
                 val it = byKey[k] ?: return@mapNotNull null
                 when {
-                    it.kind == Kind.VACUUM -> Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.dev.vacuumCleaning(),
+                    it.kind == Kind.VACUUM -> Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.dev.vacuumActive(),
                         listOf(Target(it.dev.id, VAC, it.dev.homeId)), vacSub(it.dev), vac = true, key = k)
                     it.code != null -> Entry(it.label, Looks.iconFor(it), Looks.tint(k, it.kind).id, it.on, listOf(it.target()), itemSub(it.dev, it.code, it.on), key = k)
                     else -> null
@@ -403,7 +403,7 @@ object Widgets {
         fun upd(e: Entry): Entry {
             val fresh = if (e.vac) {
                 val d = byId[e.targets.first().dev] ?: return e
-                e.copy(on = d.vacuumCleaning(), sub = vacSub(d))
+                e.copy(on = d.vacuumActive(), sub = vacSub(d))
             } else {
                 val known = e.targets.filter { byId.containsKey(it.dev) }
                 if (known.isEmpty()) return e
@@ -487,8 +487,8 @@ object Widgets {
             }
             // las funciones (modo, base) vienen de la copia guardada
             val full = DeviceCache.read().firstOrNull { it.id == t.dev }?.let { c -> d?.let { c.copy(status = it.status, online = it.online) } ?: c } ?: return e.on
-            return if (full.vacuumCleaning()) {
-                full.vacuumDockCmd()?.let { Bg.send(ctx, full.id, listOf(it)) }; false
+            return if (full.vacuumActive()) {
+                Bg.send(ctx, full.id, full.vacuumStopCmds()); false
             } else {
                 full.autoStartCmds()?.let { Bg.send(ctx, full.id, it) }; true
             }
@@ -509,13 +509,16 @@ object Widgets {
         return target
     }
 
-    /** Lleva una entrada a un estado (en la aspiradora: true = limpiar, false = a la base). */
+    /** Lleva una entrada a un estado (en la aspiradora: true = limpiar, false = apagarla donde está). */
     fun set(ctx: Context, e: Entry, target: Boolean) {
         if (!e.vac) { apply(ctx, e, target); return }
         val t = e.targets.first()
         val d = DeviceCache.read().firstOrNull { it.id == t.dev } ?: return
         if (target) d.autoStartCmds()?.let { Bg.send(ctx, d.id, it) }
-        else d.vacuumDockCmd()?.let { Bg.send(ctx, d.id, listOf(it)) }
+        else {
+            val now = Watcher.fresh(ctx)?.firstOrNull { it.id == d.id }?.let { f -> d.copy(status = f.status) } ?: d
+            Bg.send(ctx, d.id, now.vacuumStopCmds())
+        }
     }
 
     /** Prende (true) o apaga (false) todo lo de una entrada. */
@@ -644,7 +647,7 @@ class CasaWidget : AppWidgetProvider() {
                 val list = Widgets.load(ctx)
                 val e = list.getOrNull(i) ?: return
                 // respuesta inmediata en pantalla, después la orden real
-                list[i] = e.copy(on = !e.on, sub = if (e.vac) (if (e.on) "Volviendo a la base…" else "Arrancando…") else if (e.on) "Apagando…" else "Prendiendo…")
+                list[i] = e.copy(on = !e.on, sub = if (e.vac) (if (e.on) "Apagando…" else "Arrancando…") else if (e.on) "Apagando…" else "Prendiendo…")
                 Widgets.save(ctx, "widget", list)
                 Widgets.setPending(e.key, !e.on)
                 Widgets.refreshAll(ctx)

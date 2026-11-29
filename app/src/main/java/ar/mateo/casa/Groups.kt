@@ -708,15 +708,15 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
             } else {
                 if (vac && it.dev.vacuumStartCode() != null) {
                     val d = it.dev
-                    val cleaning = d.vacuumCleaning()
+                    val cleaning = d.vacuumActive()
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     Box(
                         Modifier.size(36.dp).clip(CircleShape).background(if (cleaning) tint.solid else C.Card2)
                             .clickable {
                                 Haptics.tick(ctx)
                                 if (cleaning) {
-                                    val dock = d.vacuumDockCmd()
-                                    if (dock != null) Casa.send(d.id, dock) else Casa.send(d.id, d.vacuumStartCode()!! to false)
+                                    // Apaga la aspiradora donde está (no la manda a la base).
+                                    Casa.send(d.id, *d.vacuumStopCmds().toTypedArray())
                                 } else {
                                     // Arranca la limpieza automática por defecto.
                                     val auto = d.functions["mode"]?.range?.firstOrNull { m -> m == "smart" || m == "auto" }

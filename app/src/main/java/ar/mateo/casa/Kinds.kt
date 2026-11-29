@@ -47,6 +47,15 @@ fun Device.vacuumCleaning(): Boolean {
     val st = str("status") ?: ""
     return bool("power_go") == true && st !in listOf("charging", "charge_done", "standby", "sleep", "paused", "pause", "goto_charge", "fully_charged")
 }
+/** En movimiento: limpiando o volviendo a la base (el botón de encendido la apaga). */
+fun Device.vacuumActive(): Boolean = vacuumCleaning() || str("status") == "goto_charge"
+/** Órdenes para apagarla donde está: frena la limpieza (y la vuelta a la base si iba en camino). */
+fun Device.vacuumStopCmds(): List<Pair<String, Any?>> {
+    val out = mutableListOf<Pair<String, Any?>>()
+    if (str("status") == "goto_charge" && functions["mode"]?.range?.contains("standby") == true) out += "mode" to "standby"
+    vacuumStartCode()?.let { out += it to false }
+    return out
+}
 /** Errores activos de la aspiradora (dato "fault", bit a bit). */
 fun Device.faults(): List<String> {
     val v = num("fault") ?: return emptyList()

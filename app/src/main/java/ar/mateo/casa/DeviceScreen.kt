@@ -351,8 +351,10 @@ private fun VacuumPanel(d: Device) {
 
     // Acciones principales
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (start != null) BigButton(if (cleaning) "Pausar" else "Limpiar", Modifier.weight(1f), accent = C.Teal) {
-            if (cleaning && d.can("pause")) Casa.send(d.id, "pause" to true) else Casa.send(d.id, start to !cleaning)
+        val active = d.vacuumActive()
+        if (start != null) BigButton(if (active) "Apagar" else "Limpiar", Modifier.weight(1f), accent = C.Teal) {
+            // Apagar = frena donde está (limpiando o volviendo a la base). Limpiar = sigue o arranca.
+            if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Casa.send(d.id, start to true)
         }
         d.vacuumDockCmd()?.let { cmd -> BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
     }

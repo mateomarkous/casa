@@ -99,24 +99,24 @@ class MeVoyTile : CasaTileBase() {
     }
 }
 
-/** Aspiradora: limpiar en Auto o volver a la base. */
+/** Aspiradora: limpiar en Auto o apagarla donde está. */
 class VacTile : CasaTileBase() {
     private fun entry(): Widgets.Entry? {
         Widgets.load(this, "qs_all").firstOrNull { it.vac }?.let { return it }
         val d = DeviceCache.read().firstOrNull { it.kind() == Kind.VACUUM } ?: return null
-        return Widgets.Entry(d.name, "vacuum", "violet", d.vacuumCleaning(), listOf(Widgets.Target(d.id, Widgets.VAC, d.homeId)), vac = true, key = d.id)
+        return Widgets.Entry(d.name, "vacuum", "violet", d.vacuumActive(), listOf(Widgets.Target(d.id, Widgets.VAC, d.homeId)), vac = true, key = d.id)
     }
 
     override fun update() {
         val e = entry()
         if (e == null) { paint(Tile.STATE_UNAVAILABLE, "Aspiradora", "No encontrada", R.drawable.ic_qs_vac); return }
-        paint(if (e.on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, e.name, e.sub.ifBlank { if (e.on) "Limpiando" else "En la base" }, R.drawable.ic_qs_vac)
+        paint(if (e.on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, e.name, e.sub.ifBlank { if (e.on) "Limpiando" else "Apagada" }, R.drawable.ic_qs_vac)
     }
 
     override fun onClick() {
         val e = entry() ?: run { toast("Abrí Casa una vez para cargar tus equipos"); return }
         val target = !e.on
-        paint(if (target) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, e.name, if (target) "Arrancando…" else "Volviendo a la base…", R.drawable.ic_qs_vac)
+        paint(if (target) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE, e.name, if (target) "Arrancando…" else "Apagando…", R.drawable.ic_qs_vac)
         val ctx = applicationContext
         thread {
             Widgets.setPending(e.key, target)

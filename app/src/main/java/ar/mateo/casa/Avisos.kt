@@ -49,7 +49,12 @@ object Watcher {
                 val st = d.str("status") ?: continue
                 val prev = Store.getString("av_st_${d.id}")
                 if (on("vac") && prev != null && prev in CLEANING && st in DONE)
-                    notify(ctx, d.id.hashCode(), "${d.name} terminó de limpiar", "Ya está en la base cargando.")
+                    when (st) {
+                        "charging", "charge_done", "fully_charged" ->
+                            notify(ctx, d.id.hashCode(), "${d.name} terminó de limpiar", "Ya está en la base cargando.")
+                        else -> notify(ctx, d.id.hashCode(), "${d.name} se detuvo",
+                            "Quedó en espera fuera de la base" + (d.battery()?.let { " ($it% de batería)" } ?: "") + ".")
+                    }
                 if (prev != st) Store.putString("av_st_${d.id}", st)
                 // Mantenimiento
                 d.consumables().forEach { c ->

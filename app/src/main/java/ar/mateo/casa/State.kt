@@ -197,7 +197,7 @@ object Casa {
     fun friendly(e: Exception): String = when (e) {
         is java.net.UnknownHostException -> "Sin internet"
         is java.net.SocketTimeoutException -> "Tuya no responde, probá de nuevo"
-        is TuyaException -> e.message ?: "Error de Tuya"
+        is TuyaException -> if (e.code == "2008") "la nube de Tuya no acepta ese nivel" else e.message ?: "Error de Tuya"
         else -> e.message ?: "Algo falló"
     }
 

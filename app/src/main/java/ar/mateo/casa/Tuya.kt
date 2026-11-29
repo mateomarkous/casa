@@ -234,7 +234,13 @@ class TuyaApi(private var session: Session, private val onToken: (Session) -> Un
 
     fun send(deviceId: String, commands: List<Pair<String, Any?>>) {
         val arr = JsonArray(commands.map { (c, v) -> JsonObject(mapOf("code" to JsonPrimitive(c), "value" to toJson(v))) })
-        post("/v1.1/m/thing/$deviceId/commands", JsonObject(mapOf("commands" to arr)))
+        try { post("/v1.1/m/thing/$deviceId/commands", JsonObject(mapOf("commands" to arr))) }
+        catch (e: TuyaException) {
+            // Valores que la app Tuya usa pero la nube no declara: probamos por propiedades.
+            val props = JsonObject(commands.associate { (c, v) -> c to toJson(v) }).toString()
+            try { post("/v2.0/m/thing/$deviceId/shadow/properties/issue", JsonObject(mapOf("properties" to JsonPrimitive(props)))) }
+            catch (_: Exception) { throw e }
+        }
     }
 
     private fun parseDevice(o: JsonObject, homeId: String): Device {

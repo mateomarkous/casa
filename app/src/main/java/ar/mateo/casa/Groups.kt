@@ -686,6 +686,28 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                     contentAlignment = Alignment.Center,
                 ) { if (selected) CheckGlyph(if (on) C.Amber else C.OnAccent) }
             } else {
+                if (vac && it.dev.vacuumStartCode() != null) {
+                    val d = it.dev
+                    val cleaning = d.vacuumCleaning()
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(if (cleaning) Color.White else tint.solid)
+                            .clickable {
+                                Haptics.tick(ctx)
+                                if (cleaning) {
+                                    val dock = d.vacuumDockCmd()
+                                    if (dock != null) Casa.send(d.id, dock) else Casa.send(d.id, d.vacuumStartCode()!! to false)
+                                } else {
+                                    // Arranca la limpieza automática por defecto.
+                                    val auto = d.functions["mode"]?.range?.firstOrNull { m -> m == "smart" || m == "auto" }
+                                    if (auto != null) Casa.send(d.id, "mode" to auto, d.vacuumStartCode()!! to true)
+                                    else Casa.send(d.id, d.vacuumStartCode()!! to true)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { PowerGlyph(Modifier.size(14.dp), if (cleaning) tint.solid else C.OnAccent) }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Box(
                     Modifier.size(32.dp).clip(CircleShape).background(sub.copy(alpha = 0.12f))
                         .clickable { Nav.go(Screen.DeviceDetail(it.dev.id)) },

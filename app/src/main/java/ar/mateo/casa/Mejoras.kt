@@ -97,19 +97,21 @@ object PhoneCharge {
     fun check(ctx: Context, devices: List<Device>) {
         if (!enabled) return
         val (pct, pl) = read(ctx) ?: return
-        if (pl && pct < 100) { schedule(ctx); return }
+        // Se "arma" mientras el celu carga por debajo del 100%; corta una sola vez al llegar.
+        // Así, si después prendés el enchufe a mano con el celu ya lleno, no lo vuelve a cortar.
+        if (pl && pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
         if (!pl) return
+        if (Store.getString("pc_armed") != "1") return
         val now = System.currentTimeMillis()
-        val last = Store.getString("pc_last")?.toLongOrNull() ?: 0L
-        if (now - last < 2 * 3600_000L) return
         val ks = keys(devices)
         val toCut = devices.filter { it.online }.mapNotNull { d ->
             d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
         }
-        if (toCut.isEmpty()) return
+        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); return }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
         if (names.isEmpty()) return
         Store.putString("pc_last", now.toString())
+        Store.putString("pc_armed", "0")
         Watcher.notify(ctx, 7300, "Celu cargado al 100%", "Apagué ${names.joinToString(" y ")}.")
     }
 

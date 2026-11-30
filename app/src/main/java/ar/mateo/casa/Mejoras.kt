@@ -123,7 +123,8 @@ object PhoneCharge {
     /** Cuánto esperar hasta la próxima mirada: más seguido cuando está por llenarse. */
     private fun nextDelay(ctx: Context): Long {
         val pct = level.intValue
-        if (pct >= 97) return 60_000L
+        // Cerca del final mira cada 10 s (el celu está enchufado: sin modo ahorro, y no usa internet).
+        if (pct >= 97) return 10_000L
         val rem = try { ctx.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() } catch (_: Throwable) { -1L }
         if (rem > 0) return (rem - 60_000L).coerceIn(60_000L, 10 * 60_000L)
         return if (pct >= 90) 2 * 60_000L else 5 * 60_000L

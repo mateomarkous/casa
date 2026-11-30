@@ -107,8 +107,18 @@ class MainActivity : ComponentActivity() {
         if (Casa.loggedIn.value) Casa.refresh(full = Casa.devices.isEmpty())
         Schedules.armAll(this)
         try { Watcher.arm(this) } catch (_: Throwable) {}
+        AppVisible.on.value = true
+    }
+
+    override fun onStop() {
+        // Con la app en segundo plano deja de consultar la nube cada 8 s (ahorra batería).
+        AppVisible.on.value = false
+        super.onStop()
     }
 }
+
+/** Si la pantalla de Casa está a la vista. */
+object AppVisible { val on = androidx.compose.runtime.mutableStateOf(false) }
 
 @Composable
 fun AppRoot() {
@@ -138,7 +148,9 @@ fun AppRoot() {
         }
         // Actualiza el estado cada 8 s mientras la app está abierta.
         val ctx = LocalContext.current
-        LaunchedEffect(Unit) { while (true) { PhoneCharge.read(ctx); delay(8000); Casa.refresh() } }
+        // Solo mientras se ve la app: al minimizarla el ciclo se corta solo.
+        val visible by AppVisible.on
+        LaunchedEffect(visible) { if (visible) while (true) { PhoneCharge.read(ctx); delay(8000); Casa.refresh() } }
     }
 }
 

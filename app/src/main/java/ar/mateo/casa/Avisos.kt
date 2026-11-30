@@ -142,6 +142,7 @@ class WatchReceiver : BroadcastReceiver() {
         thread {
             try {
                 Store.init(ctx)
+                if (intent.action == PhoneCharge.ACTION) { PhoneCharge.quick(ctx); return@thread }
                 val merged = Watcher.fresh(ctx) ?: return@thread
                 Watcher.check(ctx, merged)
             } catch (_: Throwable) {

@@ -158,6 +158,9 @@ object PhoneCharge {
         try {
             val js = ctx.getSystemService(android.app.job.JobScheduler::class.java)
             if (js.getPendingJob(JOB) != null) return
+            // Si ya está cargando no hace falta: la vigilancia ya está andando (y así abrir la app
+            // no dispara un "Detecté carga" falso). Se vuelve a anotar en cuanto se ve desenchufado.
+            if (read(ctx)?.second == true) return
             js.schedule(android.app.job.JobInfo.Builder(JOB, android.content.ComponentName(ctx, ChargeJob::class.java))
                 .setRequiresCharging(true).setPersisted(true).build())
         } catch (_: Throwable) {}
@@ -167,7 +170,7 @@ object PhoneCharge {
     fun log(msg: String) {
         val t = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("es")).format(java.util.Date())
         val old = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
-        Store.putString("pc_log", (listOf("$t  $msg") + old).take(8).joinToString("\n"))
+        Store.putString("pc_log", (listOf("$t  $msg") + old).take(15).joinToString("\n"))
     }
     fun logLines(): List<String> = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
 
@@ -183,6 +186,14 @@ object PhoneCharge {
         if (!enabled) return
         val (pct, pl) = read(ctx) ?: return
         if (from.isNotEmpty()) log("$from · $pct%" + if (pl) " · enchufado" else " · desenchufado")
+        else {
+            // Revisiones periódicas: anota solo cuando cambia algo (sube el % o se desenchufa).
+            val mark = if (pl) "c$pct" else "d"
+            if (Store.getString("pc_mark") != mark) {
+                Store.putString("pc_mark", mark)
+                log(if (pl) "Cargando · $pct%" else "Desenchufado · $pct%")
+            }
+        }
         if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
         val tg = target
         if (pct < tg) { Store.putString("pc_armed", "1"); schedule(ctx); return }

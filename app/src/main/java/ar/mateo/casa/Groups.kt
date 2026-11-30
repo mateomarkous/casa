@@ -745,7 +745,7 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
         Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
         Text(if (vac) it.dev.faults().firstOrNull() ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
-            else if (isCharger && on) "Celu $phoneLvl% · corta al 100%" else it.status(),
+            else if (isCharger && on) "Celu $phoneLvl% · corta al ${PhoneCharge.target}%" else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

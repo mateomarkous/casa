@@ -80,6 +80,11 @@ object PhoneCharge {
 
     fun setKeys(k: Set<String>) = Store.putString("pc_keys", k.joinToString(","))
 
+    /** Porcentaje al que corta (80, 85, 90 o 100). Por defecto 100, como siempre. */
+    var target: Int
+        get() = Store.getString("pc_target")?.toIntOrNull()?.takeIf { it in 50..100 } ?: 100
+        set(v) = Store.putString("pc_target", v.toString())
+
     /** Lee la batería del teléfono (sin permisos). */
     fun read(ctx: Context): Pair<Int, Boolean>? {
         val i = try { ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Throwable) { null } ?: return null
@@ -99,7 +104,8 @@ object PhoneCharge {
         val (pct, pl) = read(ctx) ?: return
         // Se "arma" mientras el celu carga por debajo del 100%; corta una sola vez al llegar.
         // Así, si después prendés el enchufe a mano con el celu ya lleno, no lo vuelve a cortar.
-        if (pl && pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
+        val tg = target
+        if (pl && pct < tg) { Store.putString("pc_armed", "1"); schedule(ctx); return }
         // Desenchufado: queda armado para la próxima carga (aunque la próxima vez recién lo vea en 100%).
         if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
         if (Store.getString("pc_armed") != "1") return
@@ -108,13 +114,13 @@ object PhoneCharge {
         val toCut = devices.filter { it.online }.mapNotNull { d ->
             d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
         }
-        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); log("100%: los cargadores ya estaban apagados"); return }
+        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); log("$tg%: los cargadores ya estaban apagados"); return }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
-        if (names.isEmpty()) { log("100%: Tuya no respondió, reintento"); schedule(ctx, 30_000L); return }
-        log("100%: apagué ${names.joinToString(" y ")}")
+        if (names.isEmpty()) { log("$tg%: Tuya no respondió, reintento"); schedule(ctx, 30_000L); return }
+        log("$pct%: apagué ${names.joinToString(" y ")}")
         Store.putString("pc_last", now.toString())
         Store.putString("pc_armed", "0")
-        Watcher.notify(ctx, 7300, "Celu cargado al 100%", "Apagué ${names.joinToString(" y ")}.")
+        Watcher.notify(ctx, 7300, "Celu cargado al $pct%", "Apagué ${names.joinToString(" y ")}.")
     }
 
     const val ACTION = "ar.mateo.casa.PC_CHECK"
@@ -126,10 +132,13 @@ object PhoneCharge {
     private fun nextDelay(ctx: Context): Long {
         val pct = level.intValue
         // Cerca del final mira cada 10 s (el celu está enchufado: sin modo ahorro, y no usa internet).
-        if (pct >= 97) return 10_000L
-        val rem = try { ctx.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() } catch (_: Throwable) { -1L }
-        if (rem > 0) return (rem - 60_000L).coerceIn(60_000L, 10 * 60_000L)
-        return if (pct >= 90) 2 * 60_000L else 5 * 60_000L
+        val tg = target
+        if (pct >= tg - 3) return 10_000L
+        if (tg >= 100) {
+            val rem = try { ctx.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() } catch (_: Throwable) { -1L }
+            if (rem > 0) return (rem - 60_000L).coerceIn(60_000L, 10 * 60_000L)
+        }
+        return if (pct >= tg - 10) 2 * 60_000L else 5 * 60_000L
     }
 
     /** Mientras carga, vuelve a mirar (aunque la app esté cerrada). Alarma exacta para que Samsung no la atrase. */
@@ -175,9 +184,10 @@ object PhoneCharge {
         val (pct, pl) = read(ctx) ?: return
         if (from.isNotEmpty()) log("$from · $pct%" + if (pl) " · enchufado" else " · desenchufado")
         if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
-        if (pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
-        if (Store.getString("pc_armed") != "1") { if (from.isNotEmpty()) log("100%: ya había cortado en esta carga"); return }
-        val devs = Watcher.fresh(ctx) ?: run { log("100%: sin conexión con Tuya, reintento"); schedule(ctx, 30_000L); return }
+        val tg = target
+        if (pct < tg) { Store.putString("pc_armed", "1"); schedule(ctx); return }
+        if (Store.getString("pc_armed") != "1") { if (from.isNotEmpty()) log("$tg%: ya había cortado en esta carga"); return }
+        val devs = Watcher.fresh(ctx) ?: run { log("$tg%: sin conexión con Tuya, reintento"); schedule(ctx, 30_000L); return }
         check(ctx, devs)
         try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}
     }
@@ -299,13 +309,21 @@ fun ChargerCard() {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Cortar el cargador al 100%", color = C.Text, fontWeight = FontWeight.SemiBold)
+                    val tg = remember(tick) { PhoneCharge.target }
+                    Text("Cortar el cargador al $tg%", color = C.Text, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Cuando el celu termina de cargar, apago estos enchufes" + if (lvl >= 0) " (ahora: $lvl%)." else ".",
+                        "Cuando el celu llega al $tg%, apago estos enchufes" + if (lvl >= 0) " (ahora: $lvl%)." else ".",
                         color = C.Sub, fontSize = 13.sp,
                     )
                 }
                 ToggleSwitch(on) { PhoneCharge.enabled = it; tick++ }
+            }
+            if (on) {
+                Text("Cortar al", color = C.Sub, fontSize = 13.sp)
+                Segmented(listOf("80" to "80%", "85" to "85%", "90" to "90%", "100" to "100%"), remember(tick) { PhoneCharge.target.toString() }, C.Amber) {
+                    PhoneCharge.target = it.toInt(); tick++
+                }
+                Text("100% = carga completa. 80–85% cuida más la batería a largo plazo.", color = C.Sub, fontSize = 12.sp)
             }
             val lines = remember(tick, lvl) { PhoneCharge.logLines() }
             if (on && lines.isNotEmpty()) Column(

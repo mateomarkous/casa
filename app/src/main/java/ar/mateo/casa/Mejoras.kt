@@ -115,14 +115,59 @@ object PhoneCharge {
         Watcher.notify(ctx, 7300, "Celu cargado al 100%", "Apagué ${names.joinToString(" y ")}.")
     }
 
-    /** Mientras carga, vuelve a mirar en unos minutos (aunque la app esté cerrada). */
-    private fun schedule(ctx: Context) {
+    const val ACTION = "ar.mateo.casa.PC_CHECK"
+
+    private fun pi(ctx: Context) = PendingIntent.getBroadcast(ctx, 7002, Intent(ctx, WatchReceiver::class.java).setAction(ACTION),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    /** Cuánto esperar hasta la próxima mirada: más seguido cuando está por llenarse. */
+    private fun nextDelay(ctx: Context): Long {
+        val pct = level.intValue
+        if (pct >= 97) return 60_000L
+        val rem = try { ctx.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() } catch (_: Throwable) { -1L }
+        if (rem > 0) return (rem - 60_000L).coerceIn(60_000L, 10 * 60_000L)
+        return if (pct >= 90) 2 * 60_000L else 5 * 60_000L
+    }
+
+    /** Mientras carga, vuelve a mirar (aunque la app esté cerrada). Alarma exacta para que Samsung no la atrase. */
+    fun schedule(ctx: Context, delayMs: Long = nextDelay(ctx)) {
         try {
             val am = ctx.getSystemService(AlarmManager::class.java)
-            val pi = PendingIntent.getBroadcast(ctx, 7002, Intent(ctx, WatchReceiver::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5 * 60_000L, pi)
+            val at = SystemClock.elapsedRealtime() + delayMs
+            if (Schedules.canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi(ctx))
+            else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi(ctx))
         } catch (_: Throwable) {}
+    }
+
+    fun cancel(ctx: Context) {
+        try { ctx.getSystemService(AlarmManager::class.java).cancel(pi(ctx)) } catch (_: Throwable) {}
+    }
+
+    /**
+     * Mirada liviana con la app cerrada: solo lee la batería del celu (sin internet).
+     * Recién al llegar al 100% consulta la nube y corta el enchufe.
+     */
+    fun quick(ctx: Context) {
+        if (!enabled) return
+        val (pct, pl) = read(ctx) ?: return
+        if (!pl) return
+        if (pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
+        if (Store.getString("pc_armed") != "1") return
+        val devs = Watcher.fresh(ctx) ?: run { schedule(ctx, 60_000L); return }
+        check(ctx, devs)
+        try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}
+    }
+}
+
+/** El sistema avisa al enchufar/desenchufar el celu: ahí empieza (o termina) la vigilancia del cargador. */
+class PowerReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx0: Context, intent: Intent) {
+        val ctx = ctx0.applicationContext
+        Store.init(ctx)
+        when (intent.action) {
+            Intent.ACTION_POWER_CONNECTED -> if (PhoneCharge.enabled) PhoneCharge.schedule(ctx, 30_000L)
+            Intent.ACTION_POWER_DISCONNECTED -> PhoneCharge.cancel(ctx)
+        }
     }
 }
 

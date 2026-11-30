@@ -100,16 +100,18 @@ object PhoneCharge {
         // Se "arma" mientras el celu carga por debajo del 100%; corta una sola vez al llegar.
         // Así, si después prendés el enchufe a mano con el celu ya lleno, no lo vuelve a cortar.
         if (pl && pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
-        if (!pl) return
+        // Desenchufado: queda armado para la próxima carga (aunque la próxima vez recién lo vea en 100%).
+        if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
         if (Store.getString("pc_armed") != "1") return
         val now = System.currentTimeMillis()
         val ks = keys(devices)
         val toCut = devices.filter { it.online }.mapNotNull { d ->
             d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
         }
-        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); return }
+        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); log("100%: los cargadores ya estaban apagados"); return }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
-        if (names.isEmpty()) return
+        if (names.isEmpty()) { log("100%: Tuya no respondió, reintento"); schedule(ctx, 30_000L); return }
+        log("100%: apagué ${names.joinToString(" y ")}")
         Store.putString("pc_last", now.toString())
         Store.putString("pc_armed", "0")
         Watcher.notify(ctx, 7300, "Celu cargado al 100%", "Apagué ${names.joinToString(" y ")}.")
@@ -140,6 +142,26 @@ object PhoneCharge {
         } catch (_: Throwable) {}
     }
 
+    private const val JOB = 7003
+
+    /** Deja anotado en Android que despierte a Casa la próxima vez que el celu empiece a cargar. */
+    fun armJob(ctx: Context) {
+        try {
+            val js = ctx.getSystemService(android.app.job.JobScheduler::class.java)
+            if (js.getPendingJob(JOB) != null) return
+            js.schedule(android.app.job.JobInfo.Builder(JOB, android.content.ComponentName(ctx, ChargeJob::class.java))
+                .setRequiresCharging(true).setPersisted(true).build())
+        } catch (_: Throwable) {}
+    }
+
+    /** Registro corto de lo que hizo (se ve en Ajustes) para entender si algo falla. */
+    fun log(msg: String) {
+        val t = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("es")).format(java.util.Date())
+        val old = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
+        Store.putString("pc_log", (listOf("$t  $msg") + old).take(8).joinToString("\n"))
+    }
+    fun logLines(): List<String> = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
+
     fun cancel(ctx: Context) {
         try { ctx.getSystemService(AlarmManager::class.java).cancel(pi(ctx)) } catch (_: Throwable) {}
     }
@@ -148,28 +170,33 @@ object PhoneCharge {
      * Mirada liviana con la app cerrada: solo lee la batería del celu (sin internet).
      * Recién al llegar al 100% consulta la nube y corta el enchufe.
      */
-    fun quick(ctx: Context) {
+    fun quick(ctx: Context, from: String = "") {
         if (!enabled) return
         val (pct, pl) = read(ctx) ?: return
-        if (!pl) return
+        if (from.isNotEmpty()) log("$from · $pct%" + if (pl) " · enchufado" else " · desenchufado")
+        if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
         if (pct < 100) { Store.putString("pc_armed", "1"); schedule(ctx); return }
-        if (Store.getString("pc_armed") != "1") return
-        val devs = Watcher.fresh(ctx) ?: run { schedule(ctx, 60_000L); return }
+        if (Store.getString("pc_armed") != "1") { if (from.isNotEmpty()) log("100%: ya había cortado en esta carga"); return }
+        val devs = Watcher.fresh(ctx) ?: run { log("100%: sin conexión con Tuya, reintento"); schedule(ctx, 30_000L); return }
         check(ctx, devs)
         try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}
     }
 }
 
-/** El sistema avisa al enchufar/desenchufar el celu: ahí empieza (o termina) la vigilancia del cargador. */
-class PowerReceiver : android.content.BroadcastReceiver() {
-    override fun onReceive(ctx0: Context, intent: Intent) {
-        val ctx = ctx0.applicationContext
-        Store.init(ctx)
-        when (intent.action) {
-            Intent.ACTION_POWER_CONNECTED -> if (PhoneCharge.enabled) PhoneCharge.schedule(ctx, 30_000L)
-            Intent.ACTION_POWER_DISCONNECTED -> PhoneCharge.cancel(ctx)
+/**
+ * Android despierta este trabajo apenas el celu empieza a cargar (JobScheduler con "requiere carga").
+ * Android no deja que las apps escuchen "enchufado" desde el manifiesto, por eso se usa esto.
+ */
+class ChargeJob : android.app.job.JobService() {
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        val ctx = applicationContext
+        kotlin.concurrent.thread {
+            try { Store.init(ctx); PhoneCharge.quick(ctx, "Detecté carga") } catch (_: Throwable) {}
+            jobFinished(params, false)
         }
+        return true
     }
+    override fun onStopJob(params: android.app.job.JobParameters) = false
 }
 
 // ---------------- Historial de limpiezas ----------------
@@ -279,6 +306,14 @@ fun ChargerCard() {
                     )
                 }
                 ToggleSwitch(on) { PhoneCharge.enabled = it; tick++ }
+            }
+            val lines = remember(tick, lvl) { PhoneCharge.logLines() }
+            if (on && lines.isNotEmpty()) Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card2).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Últimos movimientos", color = C.Sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                lines.forEach { Text(it, color = C.Sub, fontSize = 12.sp) }
             }
             if (on) items.forEach { it ->
                 val sel = it.key in keys

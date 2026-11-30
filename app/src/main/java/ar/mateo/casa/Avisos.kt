@@ -37,6 +37,7 @@ object Watcher {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 15 * 60_000L,
             AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi)
+        PhoneCharge.armJob(ctx)
     }
 
     @Synchronized
@@ -144,7 +145,7 @@ class WatchReceiver : BroadcastReceiver() {
                 Store.init(ctx)
                 // Con la app cerrada Casa no consulta la nube salvo para el cargador del celu:
                 // si el celu no está enchufado, esta revisión termina acá sin usar internet.
-                PhoneCharge.quick(ctx)
+                PhoneCharge.quick(ctx, if (intent.action == PhoneCharge.ACTION) "" else "Revisión de respaldo")
             } catch (_: Throwable) {
             } finally { pr.finish() }
         }

@@ -142,9 +142,9 @@ class WatchReceiver : BroadcastReceiver() {
         thread {
             try {
                 Store.init(ctx)
-                if (intent.action == PhoneCharge.ACTION) { PhoneCharge.quick(ctx); return@thread }
-                val merged = Watcher.fresh(ctx) ?: return@thread
-                Watcher.check(ctx, merged)
+                // Con la app cerrada Casa no consulta la nube salvo para el cargador del celu:
+                // si el celu no está enchufado, esta revisión termina acá sin usar internet.
+                PhoneCharge.quick(ctx)
             } catch (_: Throwable) {
             } finally { pr.finish() }
         }

@@ -500,7 +500,7 @@ fun AvisosCard() {
     CardBox(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Avisos", color = C.Text, fontWeight = FontWeight.SemiBold)
-            Text("Te llegan al celular aunque la app esté cerrada (revisa cada 15 minutos).", color = C.Sub, fontSize = 13.sp)
+            Text("Solo funcionan mientras usás Casa. Con la app cerrada no consulta nada, salvo para cortar el cargador del celu al 100%.", color = C.Sub, fontSize = 13.sp)
             listOf(
                 Triple("vac", "La aspiradora terminó", "Cuando vuelve a la base"),
                 Triple("long", "Algo quedó prendido", "Si un equipo lleva mucho tiempo prendido"),

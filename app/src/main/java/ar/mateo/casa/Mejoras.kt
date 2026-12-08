@@ -115,8 +115,8 @@ object PhoneCharge {
             d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
         }
         if (toCut.isEmpty()) {
-            Store.putString("pc_armed", "0"); hideCharging(ctx); log("$tg%: los cargadores ya estaban apagados")
-            Watcher.notify(ctx, 7300, "Celu cargado al $pct%", "Los cargadores ya estaban apagados.")
+            Store.putString("pc_armed", "0"); hideCharging(ctx)
+            notCharging(ctx, devices, pct, "")
             return
         }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
@@ -160,6 +160,20 @@ object PhoneCharge {
     private const val JOB = 7003
 
     /** Deja anotado en Android que despierte a Casa la próxima vez que el celu empiece a cargar. */
+    /** Cuando al llegar al tope no hay ningún enchufe de cargador prendido: ¿otro cargador o enchufe sin conexión? */
+    private fun notCharging(ctx: Context, devices: List<Device>, pct: Int, from: String) {
+        val ks = keys(devices)
+        val chargers = devices.filter { d -> d.powerCodes().any { "${d.id}#$it" in ks } }
+        val off = chargers.filter { !it.online }
+        if (off.isNotEmpty()) {
+            log("$from$pct%: ${off.joinToString(" y ") { it.name }} sin conexión")
+            Watcher.notify(ctx, 7300, "Celu cargado al $pct%", "No pude ver ${off.joinToString(" y ") { it.name }} (sin conexión). Si estás en ese enchufe, desenchufá el celu.")
+        } else {
+            log("$from$pct%: cargando con otro cargador")
+            Watcher.notify(ctx, 7300, "Celu al $pct%: estás en otro cargador", "Los enchufes de Casa están apagados. Desenchufá el celu.")
+        }
+    }
+
     val sleeping get() = Store.getString("pc_sleep") == "1"
 
     /**
@@ -296,8 +310,8 @@ object PhoneCharge {
         hideCharging(ctx)
         Store.putString("pc_armed", "0")
         if (toCut.isEmpty()) {
-            log("Rutina: cortar · $pct% · ya estaban apagados")
-            Watcher.notify(ctx, 7300, "Celu cargado al $pct%", "Los cargadores ya estaban apagados.")
+            if (read(ctx)?.second == true) notCharging(ctx, devs, pct, "Rutina: ")
+            else log("Rutina: cortar · $pct% · ya estaban apagados")
             return
         }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }

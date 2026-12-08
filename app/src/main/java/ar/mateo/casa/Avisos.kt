@@ -32,12 +32,21 @@ object Watcher {
 
     /** Revisa cada 15 minutos aunque la app esté cerrada. */
     fun arm(ctx: Context) {
+        // "Apagar Casa" (rutina): no se programa nada hasta que la rutina "Celu enchufado" la despierte.
+        if (PhoneCharge.sleeping) return
         val am = ctx.getSystemService(AlarmManager::class.java)
         val pi = PendingIntent.getBroadcast(ctx, 7001, Intent(ctx, WatchReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 15 * 60_000L,
             AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi)
         PhoneCharge.armJob(ctx)
+    }
+
+    /** Saca la revisión de cada 15 minutos (para "Apagar Casa"). */
+    fun disarm(ctx: Context) {
+        val pi = PendingIntent.getBroadcast(ctx, 7001, Intent(ctx, WatchReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        ctx.getSystemService(AlarmManager::class.java).cancel(pi)
     }
 
     @Synchronized
@@ -159,7 +168,7 @@ object Shortcuts {
         try {
             val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
             val firsts = entries.take(1)
-            val sig = "v4:" + firsts.joinToString { it.name }
+            val sig = "v5:" + firsts.joinToString { it.name }
             if (Store.getString("sc_sig") == sig && sm.dynamicShortcuts.isNotEmpty()) return
             fun mk(id: String, label: String, act: String, rank: Int) = ShortcutInfo.Builder(ctx, id)
                 .setRank(rank)
@@ -174,6 +183,7 @@ object Shortcuts {
             list += mk("chg", "Celu enchufado", "chg", 10)
             list += mk("unchg", "Celu desenchufado", "unchg", 11)
             list += mk("cut", "Apagar cargadores", "cut", 12)
+            list += mk("sleep", "Apagar Casa", "sleep", 13)
             firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i", 3 + i) }
             sm.dynamicShortcuts = list.take(sm.maxShortcutCountPerActivity.coerceAtLeast(4))
             Store.putString("sc_sig", sig)
@@ -189,12 +199,20 @@ class ShortcutActivity : Activity() {
         Store.init(ctx)
         val a = intent.getStringExtra("a") ?: run { finish(); return }
         // Rutina de Samsung "al enchufar / al desenchufar": sin pantalla ni cartel, solo la vigilancia del cargador.
+        if (a == "sleep") {
+            thread { try { PhoneCharge.sleep(ctx) } catch (_: Throwable) {} }
+            finish(); return
+        }
         if (a == "cut") {
             thread { try { PhoneCharge.cutNow(ctx) } catch (_: Throwable) {} }
             finish(); return
         }
         if (a == "chg" || a == "unchg") {
-            thread { try { PhoneCharge.quick(ctx, if (a == "chg") "Rutina: enchufado" else "Rutina: desenchufado") } catch (_: Throwable) {} }
+            thread {
+                if (a == "chg") try { PhoneCharge.wake(ctx) } catch (_: Throwable) {}
+                try { PhoneCharge.quick(ctx, if (a == "chg") "Rutina: enchufado" else "Rutina: desenchufado") } catch (_: Throwable) {}
+                if (a == "unchg") try { PhoneCharge.unplugged(ctx) } catch (_: Throwable) {}
+            }
             finish(); return
         }
         val all = Widgets.load(ctx, "widget_all").firstOrNull()

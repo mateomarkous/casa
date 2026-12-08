@@ -105,19 +105,20 @@ object PhoneCharge {
         // Se "arma" mientras el celu carga por debajo del 100%; corta una sola vez al llegar.
         // Así, si después prendés el enchufe a mano con el celu ya lleno, no lo vuelve a cortar.
         val tg = target
-        if (pl && pct < tg) { Store.putString("pc_armed", "1"); schedule(ctx); return }
+        if (pl && pct < tg) { Store.putString("pc_armed", "1"); showCharging(ctx, pct, tg); schedule(ctx); return }
         // Desenchufado: queda armado para la próxima carga (aunque la próxima vez recién lo vea en 100%).
-        if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
-        if (Store.getString("pc_armed") != "1") return
+        if (!pl) { Store.putString("pc_armed", "1"); hideCharging(ctx); armJob(ctx); return }
+        if (Store.getString("pc_armed") != "1") { hideCharging(ctx); return }
         val now = System.currentTimeMillis()
         val ks = keys(devices)
         val toCut = devices.filter { it.online }.mapNotNull { d ->
             d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == true }.takeIf { it.isNotEmpty() }?.let { d to it }
         }
-        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); log("$tg%: los cargadores ya estaban apagados"); return }
+        if (toCut.isEmpty()) { Store.putString("pc_armed", "0"); hideCharging(ctx); log("$tg%: los cargadores ya estaban apagados"); return }
         val names = toCut.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to false }) }.map { it.first.name }
         if (names.isEmpty()) { log("$tg%: Tuya no respondió, reintento"); schedule(ctx, 30_000L); return }
         log("$pct%: apagué ${names.joinToString(" y ")}")
+        hideCharging(ctx)
         Store.putString("pc_last", now.toString())
         Store.putString("pc_armed", "0")
         Watcher.notify(ctx, 7300, "Celu cargado al $pct%", "Apagué ${names.joinToString(" y ")}.")
@@ -166,6 +167,33 @@ object PhoneCharge {
         } catch (_: Throwable) {}
     }
 
+    private const val NOTIF = 7301
+    private const val CH_CHG = "carga"
+
+    /** Notificación "Celu cargando": suena/vibra al aparecer y después solo se actualiza en silencio. */
+    fun showCharging(ctx: Context, pct: Int, tg: Int) {
+        try {
+            val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 26)
+                nm.createNotificationChannel(android.app.NotificationChannel(CH_CHG, "Celu cargando", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val n = androidx.core.app.NotificationCompat.Builder(ctx, CH_CHG)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("Celu cargando · $pct%")
+                .setContentText("Corto el cargador al $tg%")
+                .setProgress(100, pct, false)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .build()
+            nm.notify(NOTIF, n)
+        } catch (_: Throwable) {}
+    }
+
+    fun hideCharging(ctx: Context) {
+        try { ctx.getSystemService(android.app.NotificationManager::class.java).cancel(NOTIF) } catch (_: Throwable) {}
+    }
+
     /** Registro corto de lo que hizo (se ve en Ajustes) para entender si algo falla. */
     fun log(msg: String) {
         val t = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("es")).format(java.util.Date())
@@ -194,10 +222,10 @@ object PhoneCharge {
                 log(if (pl) "Cargando · $pct%" else "Desenchufado · $pct%")
             }
         }
-        if (!pl) { Store.putString("pc_armed", "1"); armJob(ctx); return }
+        if (!pl) { Store.putString("pc_armed", "1"); hideCharging(ctx); cancel(ctx); armJob(ctx); return }
         val tg = target
-        if (pct < tg) { Store.putString("pc_armed", "1"); schedule(ctx); return }
-        if (Store.getString("pc_armed") != "1") { if (from.isNotEmpty()) log("$tg%: ya había cortado en esta carga"); return }
+        if (pct < tg) { Store.putString("pc_armed", "1"); showCharging(ctx, pct, tg); schedule(ctx); return }
+        if (Store.getString("pc_armed") != "1") { hideCharging(ctx); if (from.isNotEmpty()) log("$tg%: ya había cortado en esta carga"); return }
         val devs = Watcher.fresh(ctx) ?: run { log("$tg%: sin conexión con Tuya, reintento"); schedule(ctx, 30_000L); return }
         check(ctx, devs)
         try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}

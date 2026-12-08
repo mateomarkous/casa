@@ -212,6 +212,7 @@ class ShortcutActivity : Activity() {
                 if (a == "chg") try { PhoneCharge.wake(ctx) } catch (_: Throwable) {}
                 try { PhoneCharge.quick(ctx, if (a == "chg") "Rutina: enchufado" else "Rutina: desenchufado") } catch (_: Throwable) {}
                 if (a == "unchg") try { PhoneCharge.unplugged(ctx) } catch (_: Throwable) {}
+                if (a == "chg") try { PhoneCharge.pluggedNotice(ctx) } catch (_: Throwable) {}
             }
             finish(); return
         }

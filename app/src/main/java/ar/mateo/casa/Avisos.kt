@@ -159,18 +159,23 @@ object Shortcuts {
         try {
             val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
             val firsts = entries.take(1)
-            val sig = "v2:" + firsts.joinToString { it.name }
+            val sig = "v4:" + firsts.joinToString { it.name }
             if (Store.getString("sc_sig") == sig && sm.dynamicShortcuts.isNotEmpty()) return
-            fun mk(id: String, label: String, act: String) = ShortcutInfo.Builder(ctx, id)
+            fun mk(id: String, label: String, act: String, rank: Int) = ShortcutInfo.Builder(ctx, id)
+                .setRank(rank)
                 .setShortLabel(label.take(25))
                 .setLongLabel(label)
                 .setIcon(Icon.createWithResource(ctx, R.mipmap.ic_launcher))
                 .setIntent(Intent(ctx, ShortcutActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("a", act)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                 .build()
-            val list = mutableListOf(mk("bye", "Me voy", "bye"), mk("off", "Apagar todo", "off"), mk("on", "Prender todo", "on"))
-            firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i") }
-            sm.dynamicShortcuts = list
+            val list = mutableListOf(mk("bye", "Me voy", "bye", 0), mk("off", "Apagar todo", "off", 1), mk("on", "Prender todo", "on", 2))
+            // Para las rutinas de Samsung (rango alto: el menú del ícono muestra primero los otros).
+            list += mk("chg", "Celu enchufado", "chg", 10)
+            list += mk("unchg", "Celu desenchufado", "unchg", 11)
+            list += mk("cut", "Apagar cargadores", "cut", 12)
+            firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i", 3 + i) }
+            sm.dynamicShortcuts = list.take(sm.maxShortcutCountPerActivity.coerceAtLeast(4))
             Store.putString("sc_sig", sig)
         } catch (_: Throwable) {}
     }
@@ -183,6 +188,15 @@ class ShortcutActivity : Activity() {
         val ctx = applicationContext
         Store.init(ctx)
         val a = intent.getStringExtra("a") ?: run { finish(); return }
+        // Rutina de Samsung "al enchufar / al desenchufar": sin pantalla ni cartel, solo la vigilancia del cargador.
+        if (a == "cut") {
+            thread { try { PhoneCharge.cutNow(ctx) } catch (_: Throwable) {} }
+            finish(); return
+        }
+        if (a == "chg" || a == "unchg") {
+            thread { try { PhoneCharge.quick(ctx, if (a == "chg") "Rutina: enchufado" else "Rutina: desenchufado") } catch (_: Throwable) {} }
+            finish(); return
+        }
         val all = Widgets.load(ctx, "widget_all").firstOrNull()
         val list = Widgets.load(ctx)
         val res: Pair<String?, (() -> String)?> = when {

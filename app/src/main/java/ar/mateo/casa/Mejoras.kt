@@ -148,6 +148,7 @@ object PhoneCharge {
 
     /** Mientras carga, vuelve a mirar (aunque la app esté cerrada). Alarma exacta para que Samsung no la atrase. */
     fun schedule(ctx: Context, delayMs: Long = nextDelay(ctx)) {
+        if (sleeping) return
         try {
             val am = ctx.getSystemService(AlarmManager::class.java)
             val at = SystemClock.elapsedRealtime() + delayMs
@@ -159,7 +160,38 @@ object PhoneCharge {
     private const val JOB = 7003
 
     /** Deja anotado en Android que despierte a Casa la próxima vez que el celu empiece a cargar. */
+    val sleeping get() = Store.getString("pc_sleep") == "1"
+
+    /**
+     * Rutina "Apagar Casa": saca todo lo que la despierta en segundo plano (alarmas del cargador,
+     * revisión de 15 minutos y el aviso de carga). Los horarios de los equipos siguen igual.
+     * Si todavía falta cortar los cargadores (la acción anterior de la rutina sigue andando), espera hasta 25 s.
+     */
+    fun sleep(ctx: Context) {
+        var waited = 0
+        while (Store.getString("pc_armed") == "1" && read(ctx)?.second == true && waited < 25) { Thread.sleep(1000); waited++ }
+        if (Store.getString("pc_armed") == "1" && read(ctx)?.second == true) {
+            log("Rutina: no apagué Casa (falta cortar los cargadores)"); return
+        }
+        Store.putString("pc_sleep", "1")
+        cancel(ctx)
+        Watcher.disarm(ctx)
+        try { ctx.getSystemService(android.app.job.JobScheduler::class.java).cancel(JOB) } catch (_: Throwable) {}
+        hideCharging(ctx)
+        log("Rutina: Casa apagada")
+    }
+
+    /** Rutina "Celu enchufado": vuelve a encender la vigilancia. */
+    fun wake(ctx: Context) {
+        if (!sleeping) return
+        Store.putString("pc_sleep", "0")
+        Store.putString("pc_armed", "1")
+        log("Rutina: Casa despierta")
+        try { Watcher.arm(ctx) } catch (_: Throwable) {}
+    }
+
     fun armJob(ctx: Context) {
+        if (sleeping) return
         try {
             val js = ctx.getSystemService(android.app.job.JobScheduler::class.java)
             if (js.getPendingJob(JOB) != null) return
@@ -176,6 +208,9 @@ object PhoneCharge {
 
     /** Notificación "Celu cargando": suena/vibra al aparecer y después solo se actualiza en silencio. */
     fun showCharging(ctx: Context, pct: Int, tg: Int) {
+        // Ya no se muestra "Celu cargando" (pedido de Mateo): solo se limpia si quedó de una versión anterior.
+        hideCharging(ctx)
+        if (pct >= 0) return
         try {
             val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
             if (android.os.Build.VERSION.SDK_INT >= 26)
@@ -216,6 +251,7 @@ object PhoneCharge {
      */
     fun quick(ctx: Context, from: String = "") {
         if (!enabled) return
+        if (sleeping && !from.startsWith("Rutina")) return
         val (pct, pl) = read(ctx) ?: return
         if (from.isNotEmpty()) log("$from · $pct%" + if (pl) " · enchufado" else " · desenchufado")
         else {
@@ -233,6 +269,14 @@ object PhoneCharge {
         val devs = Watcher.fresh(ctx) ?: run { log("$tg%: sin conexión con Tuya, reintento"); schedule(ctx, 30_000L); return }
         check(ctx, devs)
         try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}
+    }
+
+    /** Rutina de Samsung "Sin carga en curso": avisa que se cortó la carga (salvo que recién la haya cortado Casa). */
+    fun unplugged(ctx: Context) {
+        val pct = read(ctx)?.first ?: return
+        val last = Store.getString("pc_last")?.toLongOrNull() ?: 0L
+        if (System.currentTimeMillis() - last < 3 * 60_000L) return
+        Watcher.notify(ctx, 7302, "Se cortó la carga · $pct%", "El celu dejó de cargar.")
     }
 
     /** Rutina de Samsung "batería al X%": apaga ya los enchufes del cargador, sin mirar el porcentaje. */

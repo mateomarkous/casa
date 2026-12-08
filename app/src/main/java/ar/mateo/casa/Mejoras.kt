@@ -285,6 +285,28 @@ object PhoneCharge {
         try { Widgets.sync(ctx, devs) } catch (_: Throwable) {}
     }
 
+    /** Rutina "Celu enchufado": aviso corto "Cargando" que se borra solo a los 30 s. No queda nada andando. */
+    fun pluggedNotice(ctx: Context) {
+        val (pct, pl) = read(ctx) ?: return
+        val tg = target
+        if (!pl || pct >= tg) return
+        try {
+            val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 26)
+                nm.createNotificationChannel(android.app.NotificationChannel(CH_CHG, "Celu cargando", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val n = androidx.core.app.NotificationCompat.Builder(ctx, CH_CHG)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("Cargando · $pct%")
+                .setContentText("Corto el cargador al $tg%")
+                .setAutoCancel(true)
+                .setTimeoutAfter(30_000L)
+                .setContentIntent(open)
+                .build()
+            nm.notify(NOTIF, n)
+        } catch (_: Throwable) {}
+    }
+
     /** Rutina de Samsung "Sin carga en curso": avisa que se cortó la carga (salvo que recién la haya cortado Casa). */
     fun unplugged(ctx: Context) {
         val pct = read(ctx)?.first ?: return

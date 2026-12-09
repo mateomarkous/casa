@@ -168,7 +168,7 @@ object Shortcuts {
         try {
             val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
             val firsts = entries.take(1)
-            val sig = "v5:" + firsts.joinToString { it.name }
+            val sig = "v6:" + firsts.joinToString { it.name }
             if (Store.getString("sc_sig") == sig && sm.dynamicShortcuts.isNotEmpty()) return
             fun mk(id: String, label: String, act: String, rank: Int) = ShortcutInfo.Builder(ctx, id)
                 .setRank(rank)
@@ -184,6 +184,7 @@ object Shortcuts {
             list += mk("unchg", "Celu desenchufado", "unchg", 11)
             list += mk("cut", "Apagar cargadores", "cut", 12)
             list += mk("sleep", "Apagar Casa", "sleep", 13)
+            list += mk("on_chg", "Prender cargadores", "on_chg", 14)
             firsts.forEachIndexed { i, e -> list += mk("t$i", e.name, "t$i", 3 + i) }
             sm.dynamicShortcuts = list.take(sm.maxShortcutCountPerActivity.coerceAtLeast(4))
             Store.putString("sc_sig", sig)
@@ -199,6 +200,10 @@ class ShortcutActivity : Activity() {
         Store.init(ctx)
         val a = intent.getStringExtra("a") ?: run { finish(); return }
         // Rutina de Samsung "al enchufar / al desenchufar": sin pantalla ni cartel, solo la vigilancia del cargador.
+        if (a == "on_chg") {
+            thread { try { PhoneCharge.turnOn(ctx) } catch (_: Throwable) {} }
+            finish(); return
+        }
         if (a == "sleep") {
             thread { try { PhoneCharge.sleep(ctx) } catch (_: Throwable) {} }
             finish(); return

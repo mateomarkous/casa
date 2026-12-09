@@ -315,6 +315,36 @@ object PhoneCharge {
         Watcher.notify(ctx, 7302, "Se cortó la carga · $pct%", "El celu dejó de cargar.")
     }
 
+    /**
+     * Rutina "batería baja": prende los enchufes del cargador que estén apagados.
+     * Nunca prende si el celu ya está en el porcentaje de corte o más (así no se pisa con "Apagar cargadores").
+     */
+    fun turnOn(ctx: Context) {
+        val pct = read(ctx)?.first ?: -1
+        val tg = target
+        if (pct >= tg) { log("Rutina: prender · $pct% · no prendo, ya está en $tg% o más"); return }
+        val devs = Watcher.fresh(ctx) ?: run {
+            log("Rutina: prender · sin conexión con Tuya")
+            Watcher.notify(ctx, 7300, "No pude prender los cargadores", "Sin conexión con Tuya.")
+            return
+        }
+        val ks = keys(devs)
+        val toOn = devs.filter { it.online }.mapNotNull { d ->
+            d.powerCodes().filter { "${d.id}#$it" in ks && d.bool(it) == false }.takeIf { it.isNotEmpty() }?.let { d to it }
+        }
+        if (toOn.isEmpty()) { log("Rutina: prender · $pct% · ya estaban prendidos"); return }
+        val names = toOn.filter { (d, codes) -> Bg.send(ctx, d.id, codes.map { it to true }) }.map { it.first.name }
+        if (names.isEmpty()) {
+            log("Rutina: prender · Tuya no respondió")
+            Watcher.notify(ctx, 7300, "No pude prender los cargadores", "Tuya no respondió.")
+            return
+        }
+        Store.putString("pc_armed", "1")
+        log("Rutina: $pct% · prendí ${names.joinToString(" y ")}")
+        Watcher.notify(ctx, 7300, "Batería al $pct%", "Prendí ${names.joinToString(" y ")}. Corto al $tg%.")
+        try { Widgets.sync(ctx, Watcher.fresh(ctx) ?: devs) } catch (_: Throwable) {}
+    }
+
     /** Rutina de Samsung "batería al X%": apaga ya los enchufes del cargador, sin mirar el porcentaje. */
     fun cutNow(ctx: Context) {
         val pct = read(ctx)?.first ?: -1

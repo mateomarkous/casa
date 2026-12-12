@@ -54,6 +54,10 @@ object Store {
 
     fun getString(k: String): String? = p.getString(k, null)
     fun putString(k: String, v: String) { p.edit().putString(k, v).apply() }
+
+    /** Para la copia de tu armado: todas las claves de texto guardadas. */
+    fun all(): Map<String, String> = p.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+    fun putAll(m: Map<String, String>) { if (m.isEmpty()) return; val e = p.edit(); m.forEach { (k, v) -> e.putString(k, v) }; e.commit() }
 }
 
 /** Estado de la app compartido por todas las pantallas. */

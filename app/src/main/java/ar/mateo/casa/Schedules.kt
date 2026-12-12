@@ -173,6 +173,17 @@ object Schedules {
 
     fun armAll(ctx: Context) { load(ctx).forEach { arm(ctx, it) } }
 
+    /** Restaurar una copia: cambia los horarios fijos y deja los temporizadores de una vez que estén corriendo. */
+    fun replaceFixed(ctx: Context, fixed: List<Schedule>) {
+        init(ctx)
+        val temps = list.filter { it.temp }
+        list.filter { !it.temp }.forEach { cancel(app, it) }
+        val ids = temps.map { it.id }.toSet()
+        list.clear(); list.addAll(fixed.filter { it.id !in ids }.sortedWith(compareBy({ it.hour }, { it.minute }))); list.addAll(temps)
+        save()
+        list.forEach { arm(app, it) }
+    }
+
     /** Ejecuta el horario (lo llama el AlarmReceiver). */
     fun fire(ctx: Context, id: Long, done: () -> Unit) {
         val all = load(ctx)

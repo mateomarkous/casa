@@ -136,6 +136,9 @@ object Layout {
     private var loaded = false
 
     fun isFolder(k: String) = k.startsWith("f:")
+
+    /** Vuelve a leer el armado guardado (después de restaurar una copia). */
+    fun reload() { loaded = false; root.clear(); folders.clear(); load() }
     fun fid(k: String) = k.removePrefix("f:")
 
     fun load() {

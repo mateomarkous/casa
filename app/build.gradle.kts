@@ -21,9 +21,11 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("../release.jks")
-            storePassword = "casaapp"
+            // La contraseña viene del secreto CASA_KEY_PASS de GitHub (mientras no esté cargado, usa la de antes)
+            val pass = System.getenv("CASA_KEY_PASS")?.takeIf { it.isNotBlank() } ?: "casaapp"
+            storePassword = pass
             keyAlias = "casa"
-            keyPassword = "casaapp"
+            keyPassword = pass
         }
     }
 

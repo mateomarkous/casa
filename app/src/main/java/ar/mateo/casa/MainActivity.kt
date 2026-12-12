@@ -182,11 +182,15 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
         listOf("Inicio", "Escenas", "Horarios").forEachIndexed { i, t ->
             val sel = i == tab
             val bg by androidx.compose.animation.animateColorAsState(if (sel) C.Amber else Color.Transparent, label = "tab")
-            Box(
-                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable { onTab(i) },
-                contentAlignment = Alignment.Center,
+            val fg = if (sel) C.OnAccent else C.Sub
+            Column(
+                Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable { onTab(i) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(t, color = if (sel) C.OnAccent else C.Sub, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp)
+                Canvas(Modifier.size(20.dp)) { drawTabIcon(i, fg) }
+                Spacer(Modifier.height(3.dp))
+                Text(t, color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 12.sp)
             }
         }
     }
@@ -408,9 +412,8 @@ fun SettingsScreen() {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Header("Ajustes", onBack = { Nav.back() })
-        CardBox(Modifier.fillMaxWidth()) {
+        FoldCard("Apariencia", when (ThemeState.mode) { "light" -> "Claro"; "dark" -> "Oscuro"; else -> "Automático" }, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Apariencia", color = C.Text, fontWeight = FontWeight.SemiBold)
                 Segmented(listOf("system" to "Automático", "light" to "Claro", "dark" to "Oscuro"), ThemeState.mode, C.Amber) { ThemeState.set(it) }
                 Text("Automático sigue el modo del celular.", color = C.Sub, fontSize = 13.sp)
             }
@@ -420,9 +423,9 @@ fun SettingsScreen() {
         PanelCard()
         RespaldoCard()
         ExactAlarmHint()
-        CardBox(Modifier.fillMaxWidth()) {
+        val nCuentas = Casa.accounts.size
+        FoldCard("Cuentas conectadas", (if (nCuentas == 1) "1 cuenta" else "$nCuentas cuentas") + " · ${Casa.devices.size} equipos", Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Cuentas conectadas", color = C.Text, fontWeight = FontWeight.SemiBold)
                 Casa.accounts.forEach { slot ->
                     val n = Casa.devices.values.count { it.account == slot }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -438,16 +441,14 @@ fun SettingsScreen() {
             }
         }
         GoogleHomeCard()
-        CardBox(Modifier.fillMaxWidth()) {
+        FoldCard("Equipo nuevo", "Cómo sumar uno", Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Equipo nuevo", color = C.Text, fontWeight = FontWeight.SemiBold)
                 Text("Agregalo en la app Tuya (+ → Agregar dispositivo). Aparece acá solo la próxima vez que abras la app.", color = C.Sub, fontSize = 14.sp)
                 BigButton("Actualizar ahora", Modifier.fillMaxWidth(), filled = false) { Casa.refresh(full = true); Nav.back() }
             }
         }
-        CardBox(Modifier.fillMaxWidth()) {
+        FoldCard("Ayudar a mejorar la app", "Enviar diagnóstico", Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Ayudar a mejorar la app", color = C.Text, fontWeight = FontWeight.SemiBold)
                 Text("Manda la lista técnica de funciones de tus equipos (sin contraseñas ni claves) para sumar lo que falte.", color = C.Sub, fontSize = 14.sp)
                 BigButton("Enviar diagnóstico", Modifier.fillMaxWidth(), filled = false) {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -471,9 +472,8 @@ fun GoogleHomeCard() {
     var working by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
     val n = Casa.devices.values.count { it.id.startsWith(GHome.PREFIX) }
-    CardBox(Modifier.fillMaxWidth()) {
+    FoldCard("Google Home", if (GHome.enabled) "Conectado · $n equipos" else "Sin conectar", Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Google Home", color = C.Text, fontWeight = FontWeight.SemiBold)
             Text(
                 if (GHome.enabled) "Conectado · $n equipos (por ejemplo tus enchufes Macroled). Los temporizadores y horarios de estos equipos los dispara Casa."
                 else "Suma los equipos que tenés en Google Home, como los enchufes Macroled, sin tocar cómo están configurados.",
@@ -498,9 +498,9 @@ fun GoogleHomeCard() {
 @Composable
 fun AvisosCard() {
     var tick by remember { mutableIntStateOf(0) }
-    CardBox(Modifier.fillMaxWidth()) {
+    val avisosOn = remember(tick) { listOf("vac", "long", "maint", "lowbat").count { Watcher.on(it) } }
+    FoldCard("Avisos", if (avisosOn == 0) "Todos apagados" else "$avisosOn de 4 prendidos", Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Avisos", color = C.Text, fontWeight = FontWeight.SemiBold)
             Text("Solo funcionan mientras usás Casa. Con la app cerrada no consulta nada, salvo para cortar el cargador del celu al 100%.", color = C.Sub, fontSize = 13.sp)
             listOf(
                 Triple("vac", "La aspiradora terminó", "Cuando vuelve a la base"),

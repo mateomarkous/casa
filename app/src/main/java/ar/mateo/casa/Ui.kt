@@ -138,7 +138,9 @@ fun Pill(text: String, selected: Boolean, accent: Color = C.Amber, modifier: Mod
 @Composable
 fun BigButton(text: String, modifier: Modifier = Modifier, accent: Color = C.Amber, filled: Boolean = true, onClick: () -> Unit) {
     Box(
-        modifier.height(54.dp).clip(RoundedCornerShape(18.dp))
+        modifier.height(54.dp)
+            .shadow(if (filled) 8.dp else 4.dp, RoundedCornerShape(18.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(18.dp))
             .background(if (filled) accent else C.Card2)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -248,7 +250,7 @@ fun VSpace(h: Int) = Spacer(Modifier.height(h.dp))
 fun Header(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(C.Card).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).shadow(6.dp, CircleShape, ambientColor = C.Shadow, spotColor = C.Shadow).clip(CircleShape).background(C.Card).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(18.dp)) {
                     val w = size.minDimension; val sw = w * 0.13f
                     drawLine(C.Text, Offset(w * 0.65f, w * 0.1f), Offset(w * 0.25f, w * 0.5f), sw, StrokeCap.Round)
@@ -268,7 +270,7 @@ fun Header(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null
 
 @Composable
 fun IconCircle(onClick: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.size(44.dp).clip(CircleShape).background(C.Card).clickable(onClick = onClick), contentAlignment = Alignment.Center) { content() }
+    Box(Modifier.size(44.dp).shadow(6.dp, CircleShape, ambientColor = C.Shadow, spotColor = C.Shadow).clip(CircleShape).background(C.Card).clickable(onClick = onClick), contentAlignment = Alignment.Center) { content() }
 }
 
 
@@ -350,3 +352,70 @@ fun RoundAction(text: String, label: String, filled: Boolean, accent: Color = C.
 /** Ícono de lamparita (para teclas prendidas). */
 @Composable
 fun BulbGlyph(modifier: Modifier, color: Color) = Canvas(modifier) { drawKind(Kind.LIGHT, color) }
+
+
+/** Sección de Ajustes plegada: título, resumen y flechita; se abre al tocarla. */
+@Composable
+fun FoldCard(title: String, summary: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable("fold:" + title) { androidx.compose.runtime.mutableStateOf(false) }
+    val rot by animateFloatAsState(if (open) 180f else 0f, label = "fold")
+    Column(
+        modifier
+            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.verticalGradient(listOf(C.CardTop, C.Card)))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = C.Text, fontWeight = FontWeight.SemiBold)
+                if (!summary.isNullOrBlank()) Text(summary, color = C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(12.dp))
+            Canvas(Modifier.size(14.dp).graphicsLayer { rotationZ = rot }) {
+                val w = size.minDimension
+                drawLine(C.Sub, Offset(w * 0.1f, w * 0.3f), Offset(w / 2, w * 0.72f), w * 0.14f, StrokeCap.Round)
+                drawLine(C.Sub, Offset(w / 2, w * 0.72f), Offset(w * 0.9f, w * 0.3f), w * 0.14f, StrokeCap.Round)
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) { content() }
+        }
+    }
+}
+
+/** Íconos de la barra de abajo: 0 Inicio (casita), 1 Escenas (destellos), 2 Horarios (reloj). */
+fun DrawScope.drawTabIcon(tab: Int, color: Color) {
+    val w = size.minDimension
+    val st = Stroke(w * 0.1f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+    when (tab) {
+        0 -> {
+            val p = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.1f, w * 0.48f); lineTo(w * 0.5f, w * 0.1f); lineTo(w * 0.9f, w * 0.48f)
+                moveTo(w * 0.22f, w * 0.38f); lineTo(w * 0.22f, w * 0.9f); lineTo(w * 0.78f, w * 0.9f); lineTo(w * 0.78f, w * 0.38f)
+            }
+            drawPath(p, color, style = st)
+            drawLine(color, Offset(w * 0.5f, w * 0.66f), Offset(w * 0.5f, w * 0.9f), st.width, StrokeCap.Round)
+        }
+        1 -> {
+            fun spark(cx: Float, cy: Float, r: Float) {
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(cx, cy - r)
+                    quadraticBezierTo(cx, cy, cx + r, cy); quadraticBezierTo(cx, cy, cx, cy + r)
+                    quadraticBezierTo(cx, cy, cx - r, cy); quadraticBezierTo(cx, cy, cx, cy - r)
+                    close()
+                }
+                drawPath(p, color)
+            }
+            spark(w * 0.42f, w * 0.56f, w * 0.38f)
+            spark(w * 0.82f, w * 0.18f, w * 0.16f)
+        }
+        else -> {
+            drawCircle(color, w * 0.42f, Offset(w / 2, w / 2), style = st)
+            drawLine(color, Offset(w / 2, w / 2), Offset(w / 2, w * 0.26f), st.width, StrokeCap.Round)
+            drawLine(color, Offset(w / 2, w / 2), Offset(w * 0.68f, w * 0.6f), st.width, StrokeCap.Round)
+        }
+    }
+}

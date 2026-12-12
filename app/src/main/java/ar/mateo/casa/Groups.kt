@@ -41,6 +41,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -121,6 +125,23 @@ fun kindPlural(k: Kind) = when (k) {
 }
 
 /** Manda prender/apagar a varias teclas, juntando las de un mismo equipo en un solo envío. */
+/** Botón "Deshacer" que aparece unos segundos después de Apagar/Prender todo o Me voy. */
+object Undo {
+    val msg = mutableStateOf<String?>(null)
+    val stamp = mutableStateOf(0L)
+    private var restore: (() -> Unit)? = null
+    fun offer(text: String, r: () -> Unit) { restore = r; msg.value = text; stamp.value = System.currentTimeMillis() }
+    fun run() { val r = restore; clear(); r?.invoke() }
+    fun clear() { restore = null; msg.value = null }
+
+    /** Prende o apaga [items] y ofrece volver cada uno a como estaba. */
+    fun setAll(items: List<Item>, on: Boolean, text: String) {
+        val changed = items.filter { it.switchable && it.on != on }
+        setItems(changed, on)
+        if (changed.isNotEmpty()) offer(text) { setItems(changed, !on) }
+    }
+}
+
 fun setItems(items: List<Item>, on: Boolean) {
     items.filter { it.switchable }.groupBy { it.dev.id }.forEach { (id, its) ->
         Casa.send(id, *its.map { it.code!! to on }.toTypedArray())
@@ -390,6 +411,7 @@ fun ReorderGrid(
 
 // ---------------- Pantalla de inicio ----------------
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeDevices(onSettings: () -> Unit) {
     Layout.load()
@@ -408,8 +430,18 @@ fun HomeDevices(onSettings: () -> Unit) {
     // El widget y el botón de la cortina se actualizan con lo que se ve acá
     val sig = rootKeys.joinToString() + all.joinToString { if (it.on) "1" else "0" } + Looks.version.value
     LaunchedEffect(sig) { if (all.isNotEmpty()) Widgets.publish(ctx, rootKeys, byKey) }
+    // Tirar para actualizar: pide el estado una vez (no queda nada corriendo).
+    var refreshing by remember { mutableStateOf(false) }
+    val pull = rememberPullToRefreshState()
+    LaunchedEffect(refreshing) { if (refreshing) { kotlinx.coroutines.delay(10_000); refreshing = false } }
+    // El botón Deshacer se va solo a los 5 segundos.
+    val undoMsg = Undo.msg.value
+    val undoStamp = Undo.stamp.value
+    LaunchedEffect(undoStamp) { if (undoMsg != null) { kotlinx.coroutines.delay(5_000); if (Undo.stamp.value == undoStamp) Undo.clear() } }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().pullToRefresh(refreshing, pull, enabled = !editing) {
+        refreshing = true; Haptics.tick(ctx); Casa.refresh(done = { refreshing = false })
+    }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (editing) EditHeader { askNew = true }
             else Greeting(all, loading, onlyOn, { onlyOn = !onlyOn }, onSettings)
@@ -472,6 +504,24 @@ fun HomeDevices(onSettings: () -> Unit) {
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable { HomeUi.selected.clear() }.padding(6.dp))
             }
         }
+        if (undoMsg != null && !editing) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
+                    .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+                    .clip(RoundedCornerShape(22.dp)).background(C.Card)
+                    .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(undoMsg, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text("Deshacer", color = C.Amber, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Haptics.tick(ctx); Undo.run() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp))
+            }
+        }
+        PullToRefreshDefaults.Indicator(
+            state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
+            containerColor = C.Card, color = C.Amber,
+        )
     }
 
     if (askNew) NameDialog("Nueva carpeta", "", onDismiss = { askNew = false }) { name ->
@@ -642,7 +692,7 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
             onDismissRequest = { ask = null },
             title = { Text(if (on) "¿Prender todo?" else "¿Apagar todo?") },
             text = { Text(if (on) "Se prenden todas las luces y enchufes de la casa." else "Se apagan todas las luces y enchufes de la casa.") },
-            confirmButton = { TextButton({ ask = null; setItems(sw, on) }) { Text("Sí") } },
+            confirmButton = { TextButton({ ask = null; Undo.setAll(sw, on, if (on) "Prendí todo" else "Apagué todo") }) { Text("Sí") } },
             dismissButton = { TextButton({ ask = null }) { Text("Cancelar") } },
         )
     }
@@ -721,10 +771,9 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                                     // Apaga la aspiradora donde está (no la manda a la base).
                                     Casa.send(d.id, *d.vacuumStopCmds().toTypedArray())
                                 } else {
-                                    // Arranca la limpieza automática por defecto.
+                                    // Arranca la limpieza automática por defecto (con la limpieza larga si está elegida).
                                     val auto = d.functions["mode"]?.range?.firstOrNull { m -> m == "smart" || m == "auto" }
-                                    if (auto != null) Casa.send(d.id, "mode" to auto, d.vacuumStartCode()!! to true)
-                                    else Casa.send(d.id, d.vacuumStartCode()!! to true)
+                                    Limpieza.arrancar(ctx, d, auto)
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -747,10 +796,18 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
         Spacer(Modifier.weight(1f))
         Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
-        Text(if (vac) it.dev.faults().firstOrNull() ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
+        Text(if (vac) it.dev.faults().firstOrNull() ?: vacCleaningText(it.dev) ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
             else if (isCharger && on) "Celu $phoneLvl% · corta al ${PhoneCharge.target}%" else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Mientras limpia: "12 min · 3,3 m²" (lo que lleva la limpieza en curso). */
+private fun vacCleaningText(d: Device): String? {
+    if (!d.vacuumCleaning()) return null
+    val t = d.num("clean_time")?.let { "$it min" }
+    val a = d.num("clean_area")?.let { formatValue(d.statusSpecs["clean_area"], it) }
+    return listOfNotNull(t, a).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable

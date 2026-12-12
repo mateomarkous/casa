@@ -47,6 +47,7 @@ import java.util.Calendar
 object Bg {
     /** Manda una orden sin pantalla, probando cada cuenta hasta que una la acepte. */
     fun send(ctx: Context, deviceId: String, cmds: List<Pair<String, Any?>>): Boolean {
+        try { Store.init(ctx); Limpieza.onCommand(ctx, deviceId, cmds) } catch (_: Throwable) {}
         for (a in Casa.allApis(ctx)) {
             try { a.send(deviceId, cmds); return true } catch (_: Exception) {}
         }
@@ -466,9 +467,17 @@ fun VacHistoryCard(d: Device) {
 
 /** Apaga todo y arranca la aspiradora en automático. */
 fun meVoy() {
-    setItems(allItems().filter { it.switchable && it.kind != Kind.VACUUM }, false)
-    Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online && !it.vacuumCleaning() }.forEach { d ->
+    val sw = allItems().filter { it.switchable && it.kind != Kind.VACUUM }
+    val wereOn = sw.filter { it.on }
+    setItems(sw, false)
+    val started = Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online && !it.vacuumCleaning() }
+    started.forEach { d ->
         d.autoStartCmds()?.let { Casa.send(d.id, *it.toTypedArray()) }
+    }
+    // Deshacer: vuelvo a prender lo que estaba prendido y mando la aspiradora a la base.
+    if (wereOn.isNotEmpty() || started.isNotEmpty()) Undo.offer("Me voy: apagué todo") {
+        setItems(wereOn, true)
+        started.forEach { d -> d.vacuumDockCmd()?.let { Casa.send(d.id, it) } ?: d.vacuumStartCode()?.let { Casa.send(d.id, it to false) } }
     }
 }
 

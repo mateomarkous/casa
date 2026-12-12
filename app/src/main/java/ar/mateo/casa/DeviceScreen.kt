@@ -298,6 +298,7 @@ private fun VacuumPanel(d: Device) {
     val bat = d.battery()
     val stLabel = d.str("status")?.let { label(it) } ?: if (cleaning) "Limpiando" else "En espera"
     val start = d.vacuumStartCode()
+    val vctx = androidx.compose.ui.platform.LocalContext.current
 
     // Estado + batería
     val charging = d.str("status") == "charging"
@@ -354,10 +355,13 @@ private fun VacuumPanel(d: Device) {
         val active = d.vacuumActive()
         if (start != null) BigButton(if (active) "Apagar" else "Limpiar", Modifier.weight(1f), accent = C.Teal) {
             // Apagar = frena donde está (limpiando o volviendo a la base). Limpiar = sigue o arranca.
-            if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Casa.send(d.id, start to true)
+            if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Limpieza.arrancar(vctx, d, null)
         }
         d.vacuumDockCmd()?.let { cmd -> BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
     }
+
+    // Cuánto limpiar: por tiempo o hasta que pida cargar (y sigue si corta sola, con la app abierta)
+    if (start != null) LongCleanCard(d)
 
     // Modos como tarjetas con ícono: tocar = limpiar en ese modo
     val modes = d.vacuumModes()
@@ -368,7 +372,7 @@ private fun VacuumPanel(d: Device) {
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEach { m ->
                     ModeCard(m, selected = cleaning && m == cur, Modifier.weight(1f)) {
-                        if (start != null) Casa.send(d.id, "mode" to m, start to true) else Casa.send(d.id, "mode" to m)
+                        if (start != null) Limpieza.arrancar(vctx, d, m) else Casa.send(d.id, "mode" to m)
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -403,6 +407,47 @@ private fun VacuumPanel(d: Device) {
     }
     VacHistoryCard(d)
 }
+
+@Composable
+private fun LongCleanCard(d: Device) {
+    val ver by Limpieza.version
+    val dur = remember(ver) { Limpieza.duracion }
+    val activa = remember(ver, d.status) { Limpieza.activa(d.id) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    SectionLabel("Cuánto limpiar")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Segmented(listOf("-1" to "Normal", "30" to "30 min", "45" to "45 min"), dur.toString(), C.Teal) { Limpieza.duracion = it.toInt() }
+        Segmented(listOf("60" to "1 h", "90" to "1 h 30", "0" to "Hasta cargar"), dur.toString(), C.Teal) { Limpieza.duracion = it.toInt() }
+    }
+    val explica = when {
+        dur < 0 -> "Limpia como siempre: corta cuando ella decide."
+        dur == 0 -> "Al tocar Limpiar o un modo, sigue limpiando hasta que le quede 20% y vuelve a cargar."
+        else -> "Al tocar Limpiar o un modo, limpia ${durTexto(dur)} y después vuelve a la base."
+    }
+    Text(
+        if (dur < 0) explica else "$explica Si corta sola antes, la vuelvo a arrancar mientras tengas Casa abierta.",
+        color = C.Sub, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 4.dp, top = 10.dp, end = 4.dp),
+    )
+    if (activa) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(20.dp)).background(C.TealDim).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Limpieza larga " + Limpieza.hastaTexto(), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                val n = Limpieza.reintentos()
+                Text(
+                    if (n == 0) "Si corta sola, la vuelvo a arrancar." else "La volví a arrancar $n ${if (n == 1) "vez" else "veces"}.",
+                    color = C.Sub, fontSize = 13.sp,
+                )
+            }
+            Text("Terminar", color = C.Teal, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Limpieza.cerrar(ctx) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+private fun durTexto(min: Int) = when (min) { 60 -> "1 hora"; 90 -> "1 hora y media"; else -> "$min minutos" }
 
 @Composable
 private fun ModeCard(mode: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {

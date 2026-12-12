@@ -224,13 +224,13 @@ class ShortcutActivity : Activity() {
         val all = Widgets.load(ctx, "widget_all").firstOrNull()
         val list = Widgets.load(ctx)
         val res: Pair<String?, (() -> String)?> = when {
-            a == "bye" -> "Me voy: apagando todo…" to { meVoyBg(ctx); "Listo: todo apagado y la aspiradora limpiando" }
-            a == "off" && all != null -> "Apagando todo…" to { Widgets.apply(ctx, all, false); "Todo apagado" }
-            a == "on" && all != null -> "Prendiendo todo…" to { Widgets.apply(ctx, all, true); "Todo prendido" }
+            a == "bye" -> "Me voy: apagando todo…" to { if (meVoyBg(ctx)) "Listo: todo apagado y la aspiradora limpiando" else "Me voy: algo no respondió. Abrí Casa para revisar." }
+            a == "off" && all != null -> "Apagando todo…" to { val f = Widgets.apply(ctx, all, false); if (f == 0) "Todo apagado" else "No pude apagar $f ${if (f == 1) "equipo" else "equipos"}. Probá de nuevo." }
+            a == "on" && all != null -> "Prendiendo todo…" to { val f = Widgets.apply(ctx, all, true); if (f == 0) "Todo prendido" else "No pude prender $f ${if (f == 1) "equipo" else "equipos"}. Probá de nuevo." }
             a.startsWith("t") -> {
                 val e = list.getOrNull(a.drop(1).toIntOrNull() ?: -1)
                 if (e == null) null to null
-                else e.name to { if (Widgets.toggle(ctx, e)) "${e.name}: prendido" else "${e.name}: apagado" }
+                else e.name to { when (Widgets.toggle(ctx, e)) { true -> "${e.name}: prendido"; false -> "${e.name}: apagado"; null -> "No pude cambiar ${e.name}. Probá de nuevo." } }
             }
             else -> null to null
         }

@@ -10,7 +10,7 @@ import android.content.Context
  * primero mando "apagar" y 2 segundos después "prender".
  *
  * Hasta la compilación #71 este archivo tenía la "limpieza larga" (Cuánto limpiar y volver a arrancarla sola).
- * Se sacó en la compilación #72 a pedido de Mateo: no funcionaba bien.
+ * Se sacó en la compilación #73 a pedido de Mateo: no funcionaba bien.
  */
 object Limpieza {
     private const val PAUSA_MS = 2_000L

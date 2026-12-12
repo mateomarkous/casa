@@ -109,11 +109,15 @@ fun LoginScreen(adding: Boolean = false) {
         if (!adding) Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(C.AmberDim), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Canvas(Modifier.size(34.dp)) { drawKind(Kind.LIGHT, C.Amber) }
         }
-        if (!adding) Title("Conectá tu casa")
+        val vencida = !adding && Casa.sessionExpired.value
+        if (!adding) Title(if (vencida) "Volvé a conectar Tuya" else "Conectá tu casa")
         val q = qr
         if (q == null) {
-            Text(if (adding) "Así Casa también muestra los equipos de tu app Macroled, sin tocar nada de cómo están configurados." else "Se hace una sola vez. La app usa tu cuenta de la app Tuya para ver y manejar tus equipos.",
-                color = C.Sub, fontSize = 15.sp)
+            Text(when {
+                adding -> "Así Casa también muestra los equipos de tu app Macroled, sin tocar nada de cómo están configurados."
+                vencida -> "Se venció la conexión con tu cuenta de Tuya. Generá el QR y escanealo de nuevo. Tus otras cuentas, carpetas, horarios y colores siguen guardados."
+                else -> "Se hace una sola vez. La app usa tu cuenta de la app Tuya para ver y manejar tus equipos."
+            }, color = C.Sub, fontSize = 15.sp)
             CardBox(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("1. Buscá tu código de usuario", color = C.Text, fontWeight = FontWeight.SemiBold)

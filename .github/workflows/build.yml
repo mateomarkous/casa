@@ -31,16 +31,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.2.1"
-      - name: Firma
+      - name: Firma (siempre la misma clave; nunca crea una nueva)
+        env:
+          CASA_KEYSTORE: ${{ secrets.CASA_KEYSTORE }}
         run: |
-          if [ -f release.jks.b64 ]; then
+          if [ -n "$CASA_KEYSTORE" ]; then
+            printf '%s' "$CASA_KEYSTORE" | base64 -d > release.jks
+            echo "Clave tomada del secreto CASA_KEYSTORE"
+          elif [ -f release.jks.b64 ]; then
             base64 -d release.jks.b64 > release.jks
+            echo "Clave tomada de release.jks.b64"
           else
-            keytool -genkeypair -alias casa -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Mateo, O=Casa" -keystore release.jks -storepass casaapp -keypass casaapp -storetype PKCS12
-            base64 -w 76 release.jks > release.jks.b64
-            git add release.jks.b64
-            git commit -m "Clave de firma de la app"
-            git push
+            echo "::error::Falta la clave de firma (secreto CASA_KEYSTORE). No se crea una clave nueva porque Android no dejaria actualizar Casa."
+            exit 1
           fi
       - name: SDK de Google Home
         run: |
@@ -51,8 +54,12 @@ jobs:
           mkdir -p ~/.m2/repository && cp -r "$C" ~/.m2/repository/
           find ~/.m2/repository/com/google/android/gms -maxdepth 2 | head -40
       - name: Compilar
+        env:
+          CASA_KEY_PASS: ${{ secrets.CASA_KEY_PASS }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - run: cp app/build/outputs/apk/release/app-release.apk Casa.apk
+      - name: Verificar que la firma sea la de siempre
+        run: python3 -I .github/firma.py Casa.apk 37d64c761b060d135b162500ccc83d863dd81bc898d35de195cee6d43408c458
       # Ramas de prueba: solo compilan (el APK queda como archivo de la compilación, no se publica)
       - if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4

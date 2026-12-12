@@ -476,8 +476,8 @@ object Widgets {
         } catch (_: Exception) { mutableListOf() }
     }
 
-    /** Prende o apaga una entrada leyendo antes cómo está de verdad. Devuelve el estado nuevo. */
-    fun toggle(ctx: Context, e: Entry): Boolean {
+    /** Prende o apaga una entrada leyendo antes cómo está de verdad. Devuelve el estado nuevo, o null si no se pudo. */
+    fun toggle(ctx: Context, e: Entry): Boolean? {
         val apis = Casa.allApis(ctx)
         if (e.vac) {
             val t = e.targets.first()
@@ -488,9 +488,9 @@ object Widgets {
             // las funciones (modo, base) vienen de la copia guardada
             val full = DeviceCache.read().firstOrNull { it.id == t.dev }?.let { c -> d?.let { c.copy(status = it.status, online = it.online) } ?: c } ?: return e.on
             return if (full.vacuumActive()) {
-                Bg.send(ctx, full.id, full.vacuumStopCmds()); false
+                if (Bg.send(ctx, full.id, full.vacuumStopCmds())) false else null
             } else {
-                full.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, full, it) }; true
+                if (full.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, full, it) } == true) true else null
             }
         }
         val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
@@ -505,34 +505,52 @@ object Widgets {
         }
         if (!known) anyOn = e.on
         val target = !anyOn
-        apply(ctx, e, target)
-        return target
+        return if (apply(ctx, e, target) == 0) target else null
     }
 
-    /** Lleva una entrada a un estado (en la aspiradora: true = limpiar, false = apagarla donde está). */
-    fun set(ctx: Context, e: Entry, target: Boolean) {
-        if (!e.vac) { apply(ctx, e, target); return }
+    /** Lleva una entrada a un estado (en la aspiradora: true = limpiar, false = apagarla donde está). Devuelve false si no se pudo. */
+    fun set(ctx: Context, e: Entry, target: Boolean): Boolean {
+        if (!e.vac) return apply(ctx, e, target) == 0
         val t = e.targets.first()
-        val d = DeviceCache.read().firstOrNull { it.id == t.dev } ?: return
+        val d = DeviceCache.read().firstOrNull { it.id == t.dev } ?: return false
         val now = Watcher.fresh(ctx)?.firstOrNull { it.id == d.id }?.let { f -> d.copy(status = f.status) } ?: d
-        if (target) now.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, now, it) }
+        return if (target) now.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, now, it) } == true
         else Bg.send(ctx, d.id, now.vacuumStopCmds())
     }
 
-    /** Prende (true) o apaga (false) todo lo de una entrada. */
-    fun apply(ctx: Context, e: Entry, target: Boolean) {
+    /** Prende (true) o apaga (false) todo lo de una entrada. Devuelve cuántos equipos no aceptaron la orden. */
+    fun apply(ctx: Context, e: Entry, target: Boolean): Int {
         val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) && it.code != VAC }
         val google = e.targets.filter { it.dev.startsWith(GHome.PREFIX) }
         val apis = Casa.allApis(ctx)
+        var fallas = 0
         tuya.groupBy { it.dev }.forEach { (dev, ts) ->
+            var ok = false
             for (api in apis) {
-                try { api.send(dev, ts.map { it.code to target }); break } catch (_: Exception) {}
+                try { api.send(dev, ts.map { it.code to target }); ok = true; break } catch (_: Exception) {}
             }
+            if (!ok) fallas++
         }
         google.forEach { t ->
-            try { kotlinx.coroutines.runBlocking { GHome.apply(ctx, t.dev, listOf(t.code to target), !target) } } catch (_: Throwable) {}
+            try { kotlinx.coroutines.runBlocking { GHome.apply(ctx, t.dev, listOf(t.code to target), !target) } } catch (_: Throwable) { fallas++ }
+        }
+        return fallas
+    }
+
+    /**
+     * Aviso corto cuando una orden del widget, la cortina o un atajo no llegó (desde la compilación #75).
+     * Solo aparece después de que tocaste algo: no revisa nada por su cuenta.
+     */
+    fun aviso(ctx: Context, msg: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try { android.widget.Toast.makeText(ctx.applicationContext, msg, android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {}
         }
     }
+
+    /** Texto del aviso: "No pude prender Living" / "No pude arrancar la aspiradora". */
+    fun noPude(e: Entry, target: Boolean): String =
+        "No pude " + (if (e.vac) (if (target) "arrancar " else "apagar ") else if (target) "prender " else "apagar ") + e.name +
+            ". Revisá que tenga internet y probá de nuevo."
 
     fun refreshAll(ctx: Context) {
         try {
@@ -655,7 +673,7 @@ class CasaWidget : AppWidgetProvider() {
                 thread {
                     try {
                         // hace lo que se ve: si estaba apagado lo prende, y al revés
-                        Widgets.set(ctx, e, !e.on)
+                        if (!Widgets.set(ctx, e, !e.on)) Widgets.aviso(ctx, Widgets.noPude(e, !e.on))
                         // confirma con el estado real de la nube
                         Widgets.settle(ctx, e.key)
                     } catch (_: Throwable) {

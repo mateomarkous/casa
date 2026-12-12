@@ -74,6 +74,8 @@ object Casa {
     val scenes = mutableStateListOf<Scene>()
     val busy = mutableStateMapOf<String, Boolean>()
     val accounts = mutableStateListOf<Int>()
+    /** Se venció la sesión de la cuenta principal: la pantalla de conexión lo explica. */
+    val sessionExpired = mutableStateOf(false)
 
     private fun makeApi(slot: Int, s: Session) = TuyaApi(s) { Store.saveSession(it, slot) }
 
@@ -90,6 +92,8 @@ object Casa {
         loadApis()
         accounts.clear(); accounts.addAll(apis.keys.sorted())
         loggedIn.value = apis.containsKey(0)
+        // otras cuentas guardadas pero no la principal: se venció la de Tuya
+        sessionExpired.value = !apis.containsKey(0) && apis.isNotEmpty()
         if (devices.isEmpty()) DeviceCache.load()
     }
 
@@ -106,6 +110,8 @@ object Casa {
         Store.saveSession(s, 0)
         apis[0] = makeApi(0, s)
         accounts.clear(); accounts.addAll(apis.keys.sorted())
+        sessionExpired.value = false
+        error.value = null
         loggedIn.value = true
         refresh(full = true)
     }
@@ -128,9 +134,21 @@ object Casa {
         scenes.removeAll { it.account == slot }
     }
 
+    /**
+     * Se venció la sesión de la cuenta principal (desde la compilación #75).
+     * Antes se borraban todas las cuentas; ahora solo esa. Las otras cuentas (por ejemplo Macroled),
+     * las carpetas, los horarios y los colores quedan guardados, y al volver a conectar Tuya sigue todo igual.
+     */
+    fun expireMain() {
+        Store.clearSession(0); apis.remove(0)
+        accounts.clear(); accounts.addAll(apis.keys.sorted())
+        sessionExpired.value = true
+        loggedIn.value = false
+    }
+
     fun logout() {
         Store.slots().forEach { Store.clearSession(it) }
-        apis.clear(); accounts.clear(); loggedIn.value = false
+        apis.clear(); accounts.clear(); loggedIn.value = false; sessionExpired.value = false
         devices.clear(); order.clear(); homes.clear(); scenes.clear()
     }
 
@@ -192,7 +210,7 @@ object Casa {
                 done?.invoke()
                 val e = err
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
-                if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
+                if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) expireMain()
             }
         }
     }

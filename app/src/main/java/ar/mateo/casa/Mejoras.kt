@@ -480,17 +480,19 @@ fun meVoy() {
     }
 }
 
-/** Lo mismo pero desde el atajo, sin la app abierta. */
-fun meVoyBg(ctx: Context) {
+/** Lo mismo pero desde el atajo, sin la app abierta. Devuelve false si algún equipo no aceptó la orden. */
+fun meVoyBg(ctx: Context): Boolean {
+    var ok = true
     val all = Widgets.load(ctx, "widget_all").firstOrNull()
-    if (all != null) Widgets.apply(ctx, all, false)
+    if (all != null && Widgets.apply(ctx, all, false) > 0) ok = false
     val vacs = DeviceCache.read().filter { it.kind() == Kind.VACUUM }
-    if (vacs.isEmpty()) return
+    if (vacs.isEmpty()) return ok
     val fresh = Watcher.fresh(ctx)
     vacs.forEach { c ->
         val d = fresh?.firstOrNull { it.id == c.id }?.let { f -> c.copy(status = f.status) } ?: c
-        d.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, d, it) }
+        d.autoStartCmds()?.let { if (!Limpieza.arrancarBg(ctx, d, it)) ok = false }
     }
+    return ok
 }
 
 // ---------------- Ajustes del cargador ----------------

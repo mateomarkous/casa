@@ -74,8 +74,12 @@ class CasaTile : CasaTileBase() {
         val ctx = applicationContext
         thread {
             Widgets.setPending(e.key, target)
-            Widgets.apply(ctx, e, target)
-            toast(if (target) "Todo prendido" else "Todo apagado")
+            val fallas = Widgets.apply(ctx, e, target)
+            toast(when {
+                fallas == 0 -> if (target) "Todo prendido" else "Todo apagado"
+                fallas == 1 -> "No pude ${if (target) "prender" else "apagar"} 1 equipo. Probá de nuevo."
+                else -> "No pude ${if (target) "prender" else "apagar"} $fallas equipos. Probá de nuevo."
+            })
             Widgets.settle(ctx, e.key)
             ui { update() }
         }
@@ -90,8 +94,7 @@ class MeVoyTile : CasaTileBase() {
         paint(Tile.STATE_ACTIVE, "Me voy", "En marcha…", R.drawable.ic_qs_bye)
         val ctx = applicationContext
         thread {
-            meVoyBg(ctx)
-            toast("Listo: todo apagado y la aspiradora limpiando")
+            toast(if (meVoyBg(ctx)) "Listo: todo apagado y la aspiradora limpiando" else "Me voy: algo no respondió. Abrí Casa para revisar.")
             Thread.sleep(2500)
             Watcher.fresh(ctx)?.let { Widgets.sync(ctx, it) }
             ui { update() }
@@ -120,7 +123,7 @@ class VacTile : CasaTileBase() {
         val ctx = applicationContext
         thread {
             Widgets.setPending(e.key, target)
-            Widgets.set(ctx, e, target)
+            if (!Widgets.set(ctx, e, target)) toast(Widgets.noPude(e, target))
             Widgets.settle(ctx, e.key)
             ui { update() }
         }
@@ -154,7 +157,7 @@ abstract class FavTile(private val n: Int) : CasaTileBase() {
         val ctx = applicationContext
         thread {
             Widgets.setPending(e.key, target)
-            Widgets.set(ctx, e, target)
+            if (!Widgets.set(ctx, e, target)) toast(Widgets.noPude(e, target))
             Widgets.settle(ctx, e.key)
             ui { update() }
         }

@@ -136,8 +136,8 @@ object Casa {
 
     private fun ui(block: () -> Unit) = android.os.Handler(android.os.Looper.getMainLooper()).post(block)
 
-    fun refresh(full: Boolean = false) {
-        if (apis.isEmpty()) return
+    fun refresh(full: Boolean = false, done: (() -> Unit)? = null) {
+        if (apis.isEmpty()) { done?.invoke(); return }
         if (full) loading.value = true
         val wantScenes = full || scenes.isEmpty()
         io.execute {
@@ -189,6 +189,9 @@ object Casa {
                 if (failed.isEmpty()) DeviceCache.save()
                 val snap = list.toList()
                 appCtx?.let { c -> io.execute { Watcher.check(c, snap) } }
+                // Limpieza larga: solo mientras la app está a la vista (sin gasto extra con la app cerrada).
+                try { if (AppVisible.on.value) Limpieza.tick(appCtx, snap) } catch (_: Throwable) {}
+                done?.invoke()
                 val e = err
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
                 if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) logout()
@@ -207,6 +210,7 @@ object Casa {
 
     /** Manda una orden y actualiza la pantalla al instante (sin esperar a Tuya). */
     fun send(deviceId: String, vararg cmds: Pair<String, Any?>) {
+        Limpieza.onCommand(appCtx, deviceId, cmds.toList())
         if (isGoogle(deviceId)) { sendGoogle(deviceId, cmds.toList()); return }
         val a = apis[devices[deviceId]?.account ?: 0] ?: return
         devices[deviceId]?.let { d ->

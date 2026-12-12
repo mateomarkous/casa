@@ -189,8 +189,6 @@ object Casa {
                 if (failed.isEmpty()) DeviceCache.save()
                 val snap = list.toList()
                 appCtx?.let { c -> io.execute { Watcher.check(c, snap) } }
-                // Limpieza larga: solo mientras la app está a la vista (sin gasto extra con la app cerrada).
-                try { if (AppVisible.on.value) Limpieza.tick(appCtx, snap) } catch (_: Throwable) {}
                 done?.invoke()
                 val e = err
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
@@ -210,7 +208,6 @@ object Casa {
 
     /** Manda una orden y actualiza la pantalla al instante (sin esperar a Tuya). */
     fun send(deviceId: String, vararg cmds: Pair<String, Any?>) {
-        Limpieza.onCommand(appCtx, deviceId, cmds.toList())
         if (isGoogle(deviceId)) { sendGoogle(deviceId, cmds.toList()); return }
         val a = apis[devices[deviceId]?.account ?: 0] ?: return
         devices[deviceId]?.let { d ->

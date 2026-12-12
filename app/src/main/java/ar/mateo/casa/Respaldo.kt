@@ -167,11 +167,12 @@ fun RespaldoCard() {
 
     if (pedirArchivo) AlertDialog(
         onDismissRequest = { pedirArchivo = false },
-        title = { Text("Restaurar una copia") },
-        text = { Text("Reemplaza tus carpetas, orden, horarios, íconos y ajustes por los de la copia. Tus cuentas y equipos no se tocan.") },
+        containerColor = C.Card,
+        title = { Text("Restaurar una copia", color = C.Text, fontWeight = FontWeight.SemiBold) },
+        text = { Text("Reemplaza tus carpetas, orden, horarios, íconos y ajustes por los de la copia. Tus cuentas y equipos no se tocan.", color = C.Sub) },
         confirmButton = {
-            TextButton({ pedirArchivo = false; abrir.launch(arrayOf("*/*")) }) { Text("Elegir archivo") }
+            TextButton({ pedirArchivo = false; abrir.launch(arrayOf("*/*")) }) { Text("Elegir archivo", color = C.Amber, fontWeight = FontWeight.SemiBold) }
         },
-        dismissButton = { TextButton({ pedirArchivo = false }) { Text("Cancelar") } },
+        dismissButton = { TextButton({ pedirArchivo = false }) { Text("Cancelar", color = C.Sub) } },
     )
 }

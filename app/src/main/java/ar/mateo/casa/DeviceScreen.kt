@@ -122,10 +122,13 @@ private fun PowerPanel(d: Device) {
         var txt by remember(code) { mutableStateOf(d.switchName(code, pcs.indexOf(code), pcs.size)) }
         AlertDialog(
             onDismissRequest = { rename = null },
-            title = { Text("¿Qué prende esta tecla?") },
-            text = { OutlinedTextField(txt, { txt = it }, singleLine = true, placeholder = { Text("Ej: Living, Entrada") }) },
-            confirmButton = { TextButton({ Store.putString("name:${d.id}:$code", txt.trim()); rename = null; Casa.refreshOne(d.id) }) { Text("Guardar") } },
-            dismissButton = { TextButton({ rename = null }) { Text("Cancelar") } },
+            containerColor = C.Card,
+            title = { Text("¿Qué prende esta tecla?", color = C.Text, fontWeight = FontWeight.SemiBold) },
+            text = { OutlinedTextField(txt, { txt = it }, singleLine = true, placeholder = { Text("Ej: Living, Entrada", color = C.Sub) },
+                textStyle = androidx.compose.ui.text.TextStyle(color = C.Text, fontSize = 17.sp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedBorderColor = C.Amber, unfocusedBorderColor = C.Sub.copy(alpha = 0.4f), cursorColor = C.Text)) },
+            confirmButton = { TextButton({ Store.putString("name:${d.id}:$code", txt.trim()); rename = null; Casa.refreshOne(d.id) }) { Text("Guardar", color = C.Amber, fontWeight = FontWeight.SemiBold) } },
+            dismissButton = { TextButton({ rename = null }) { Text("Cancelar", color = C.Sub) } },
         )
     }
 }
@@ -298,29 +301,13 @@ private fun VacuumPanel(d: Device) {
     val bat = d.battery()
     val stLabel = d.str("status")?.let { label(it) } ?: if (cleaning) "Limpiando" else "En espera"
     val start = d.vacuumStartCode()
-    val vctx = androidx.compose.ui.platform.LocalContext.current
 
     // Estado + batería
     val charging = d.str("status") == "charging"
-    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "vac")
-    val spin by inf.animateFloat(0f, 360f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
-    val pulse by inf.animateFloat(0.15f, 0.6f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1300), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
         // Brillo que gira mientras limpia; halo que respira mientras carga
-        if (cleaning || charging) Canvas(Modifier.size(236.dp)) {
-            val sw = 4.dp.toPx()
-            val dd = size.minDimension - sw
-            val tl = Offset(sw / 2, sw / 2)
-            val sz = androidx.compose.ui.geometry.Size(dd, dd)
-            if (cleaning) rotate(spin) {
-                drawArc(
-                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color.Transparent, Color.Transparent, C.Teal.copy(alpha = 0.9f))),
-                    0f, 360f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round),
-                )
-            } else drawArc(C.Teal.copy(alpha = pulse), 0f, 360f, false, tl, sz, style = Stroke(sw))
-        }
+        // La animación solo existe mientras se mueve o carga: quieta en la base no dibuja nada (no gasta batería).
+        if (cleaning || charging) VacHalo(cleaning)
         Ring((bat ?: 0) / 100f, 210.dp, C.Teal, stroke = 12.dp) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Canvas(Modifier.size(40.dp)) { drawKind(Kind.VACUUM, if (cleaning) C.Teal else C.Sub) }
@@ -355,13 +342,10 @@ private fun VacuumPanel(d: Device) {
         val active = d.vacuumActive()
         if (start != null) BigButton(if (active) "Apagar" else "Limpiar", Modifier.weight(1f), accent = C.Teal) {
             // Apagar = frena donde está (limpiando o volviendo a la base). Limpiar = sigue o arranca.
-            if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Limpieza.arrancar(vctx, d, null)
+            if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Limpieza.arrancar(d, null)
         }
         d.vacuumDockCmd()?.let { cmd -> BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
     }
-
-    // Cuánto limpiar: por tiempo o hasta que pida cargar (y sigue si corta sola, con la app abierta)
-    if (start != null) LongCleanCard(d)
 
     // Modos como tarjetas con ícono: tocar = limpiar en ese modo
     val modes = d.vacuumModes()
@@ -372,7 +356,7 @@ private fun VacuumPanel(d: Device) {
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEach { m ->
                     ModeCard(m, selected = cleaning && m == cur, Modifier.weight(1f)) {
-                        if (start != null) Limpieza.arrancar(vctx, d, m) else Casa.send(d.id, "mode" to m)
+                        if (start != null) Limpieza.arrancar(d, m) else Casa.send(d.id, "mode" to m)
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -408,46 +392,27 @@ private fun VacuumPanel(d: Device) {
     VacHistoryCard(d)
 }
 
+/** Brillo que gira mientras limpia o halo que respira mientras carga. */
 @Composable
-private fun LongCleanCard(d: Device) {
-    val ver by Limpieza.version
-    val dur = remember(ver) { Limpieza.duracion }
-    val activa = remember(ver, d.status) { Limpieza.activa(d.id) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    SectionLabel("Cuánto limpiar")
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Segmented(listOf("-1" to "Normal", "30" to "30 min", "45" to "45 min"), dur.toString(), C.Teal) { Limpieza.duracion = it.toInt() }
-        Segmented(listOf("60" to "1 h", "90" to "1 h 30", "0" to "Hasta cargar"), dur.toString(), C.Teal) { Limpieza.duracion = it.toInt() }
-    }
-    val explica = when {
-        dur < 0 -> "Limpia como siempre: corta cuando ella decide."
-        dur == 0 -> "Al tocar Limpiar o un modo, sigue limpiando hasta que le quede 20% y vuelve a cargar."
-        else -> "Al tocar Limpiar o un modo, limpia ${durTexto(dur)} y después vuelve a la base."
-    }
-    Text(
-        if (dur < 0) explica else "$explica Si corta sola antes, la vuelvo a arrancar mientras tengas Casa abierta.",
-        color = C.Sub, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 4.dp, top = 10.dp, end = 4.dp),
-    )
-    if (activa) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(20.dp)).background(C.TealDim).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Limpieza larga " + Limpieza.hastaTexto(), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                val n = Limpieza.reintentos()
-                Text(
-                    if (n == 0) "Si corta sola, la vuelvo a arrancar." else "La volví a arrancar $n ${if (n == 1) "vez" else "veces"}.",
-                    color = C.Sub, fontSize = 13.sp,
-                )
-            }
-            Text("Terminar", color = C.Teal, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Limpieza.cerrar(ctx) }.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
+private fun VacHalo(cleaning: Boolean) {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "vac")
+    val spin by inf.animateFloat(0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    val pulse by inf.animateFloat(0.15f, 0.6f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1300), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+    Canvas(Modifier.size(236.dp)) {
+        val sw = 4.dp.toPx()
+        val dd = size.minDimension - sw
+        val tl = Offset(sw / 2, sw / 2)
+        val sz = androidx.compose.ui.geometry.Size(dd, dd)
+        if (cleaning) rotate(spin) {
+            drawArc(
+                androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color.Transparent, Color.Transparent, C.Teal.copy(alpha = 0.9f))),
+                0f, 360f, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round),
+            )
+        } else drawArc(C.Teal.copy(alpha = pulse), 0f, 360f, false, tl, sz, style = Stroke(sw))
     }
 }
-
-private fun durTexto(min: Int) = when (min) { 60 -> "1 hora"; 90 -> "1 hora y media"; else -> "$min minutos" }
 
 @Composable
 private fun ModeCard(mode: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -525,10 +490,11 @@ private fun ConsumableRow(d: Device, c: Consumable) {
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("¿Cambiaste ${c.name.lowercase()}?") },
-        text = { Text("La aspiradora vuelve a contar su vida útil desde 100%.") },
-        confirmButton = { TextButton({ confirm = false; c.reset?.let { Casa.send(d.id, it to true) } }) { Text("Sí, reiniciar") } },
-        dismissButton = { TextButton({ confirm = false }) { Text("Cancelar") } },
+        containerColor = C.Card,
+        title = { Text("¿Cambiaste ${c.name.lowercase()}?", color = C.Text, fontWeight = FontWeight.SemiBold) },
+        text = { Text("La aspiradora vuelve a contar su vida útil desde 100%.", color = C.Sub) },
+        confirmButton = { TextButton({ confirm = false; c.reset?.let { Casa.send(d.id, it to true) } }) { Text("Sí, reiniciar", color = C.Amber, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancelar", color = C.Sub) } },
     )
 }
 

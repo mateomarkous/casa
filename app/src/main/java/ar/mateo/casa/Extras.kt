@@ -490,7 +490,7 @@ object Widgets {
             return if (full.vacuumActive()) {
                 Bg.send(ctx, full.id, full.vacuumStopCmds()); false
             } else {
-                full.autoStartCmds()?.let { Bg.send(ctx, full.id, it) }; true
+                full.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, full, it) }; true
             }
         }
         val tuya = e.targets.filter { !it.dev.startsWith(GHome.PREFIX) }
@@ -514,11 +514,9 @@ object Widgets {
         if (!e.vac) { apply(ctx, e, target); return }
         val t = e.targets.first()
         val d = DeviceCache.read().firstOrNull { it.id == t.dev } ?: return
-        if (target) d.autoStartCmds()?.let { Bg.send(ctx, d.id, it) }
-        else {
-            val now = Watcher.fresh(ctx)?.firstOrNull { it.id == d.id }?.let { f -> d.copy(status = f.status) } ?: d
-            Bg.send(ctx, d.id, now.vacuumStopCmds())
-        }
+        val now = Watcher.fresh(ctx)?.firstOrNull { it.id == d.id }?.let { f -> d.copy(status = f.status) } ?: d
+        if (target) now.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, now, it) }
+        else Bg.send(ctx, d.id, now.vacuumStopCmds())
     }
 
     /** Prende (true) o apaga (false) todo lo de una entrada. */

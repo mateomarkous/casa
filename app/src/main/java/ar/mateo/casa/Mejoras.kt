@@ -47,7 +47,6 @@ import java.util.Calendar
 object Bg {
     /** Manda una orden sin pantalla, probando cada cuenta hasta que una la acepte. */
     fun send(ctx: Context, deviceId: String, cmds: List<Pair<String, Any?>>): Boolean {
-        try { Store.init(ctx); Limpieza.onCommand(ctx, deviceId, cmds) } catch (_: Throwable) {}
         for (a in Casa.allApis(ctx)) {
             try { a.send(deviceId, cmds); return true } catch (_: Exception) {}
         }
@@ -472,7 +471,7 @@ fun meVoy() {
     setItems(sw, false)
     val started = Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online && !it.vacuumCleaning() }
     started.forEach { d ->
-        d.autoStartCmds()?.let { Casa.send(d.id, *it.toTypedArray()) }
+        Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" })
     }
     // Deshacer: vuelvo a prender lo que estaba prendido y mando la aspiradora a la base.
     if (wereOn.isNotEmpty() || started.isNotEmpty()) Undo.offer("Me voy: apagué todo") {
@@ -485,8 +484,12 @@ fun meVoy() {
 fun meVoyBg(ctx: Context) {
     val all = Widgets.load(ctx, "widget_all").firstOrNull()
     if (all != null) Widgets.apply(ctx, all, false)
-    DeviceCache.read().filter { it.kind() == Kind.VACUUM }.forEach { d ->
-        d.autoStartCmds()?.let { Bg.send(ctx, d.id, it) }
+    val vacs = DeviceCache.read().filter { it.kind() == Kind.VACUUM }
+    if (vacs.isEmpty()) return
+    val fresh = Watcher.fresh(ctx)
+    vacs.forEach { c ->
+        val d = fresh?.firstOrNull { it.id == c.id }?.let { f -> c.copy(status = f.status) } ?: c
+        d.autoStartCmds()?.let { Limpieza.arrancarBg(ctx, d, it) }
     }
 }
 

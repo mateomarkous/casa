@@ -142,6 +142,28 @@ object Undo {
     }
 }
 
+/** Barra "Deshacer" abajo de la pantalla; se va sola a los 5 segundos. */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.UndoBar(visible: Boolean) {
+    val msg = Undo.msg.value
+    val stamp = Undo.stamp.value
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(stamp) { if (msg != null) { kotlinx.coroutines.delay(5_000); if (Undo.stamp.value == stamp) Undo.clear() } }
+    if (msg == null || !visible) return
+    Row(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
+            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(22.dp)).background(C.Card)
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(msg, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("Deshacer", color = C.Amber, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Haptics.tick(ctx); Undo.run() }
+                .padding(horizontal = 14.dp, vertical = 12.dp))
+    }
+}
+
 fun setItems(items: List<Item>, on: Boolean) {
     items.filter { it.switchable }.groupBy { it.dev.id }.forEach { (id, its) ->
         Casa.send(id, *its.map { it.code!! to on }.toTypedArray())
@@ -434,10 +456,6 @@ fun HomeDevices(onSettings: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     val pull = rememberPullToRefreshState()
     LaunchedEffect(refreshing) { if (refreshing) { kotlinx.coroutines.delay(10_000); refreshing = false } }
-    // El botón Deshacer se va solo a los 5 segundos.
-    val undoMsg = Undo.msg.value
-    val undoStamp = Undo.stamp.value
-    LaunchedEffect(undoStamp) { if (undoMsg != null) { kotlinx.coroutines.delay(5_000); if (Undo.stamp.value == undoStamp) Undo.clear() } }
 
     Box(Modifier.fillMaxSize().pullToRefresh(refreshing, pull, enabled = !editing) {
         refreshing = true; Haptics.tick(ctx); Casa.refresh(done = { refreshing = false })
@@ -504,20 +522,7 @@ fun HomeDevices(onSettings: () -> Unit) {
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable { HomeUi.selected.clear() }.padding(6.dp))
             }
         }
-        if (undoMsg != null && !editing) {
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
-                    .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
-                    .clip(RoundedCornerShape(22.dp)).background(C.Card)
-                    .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(undoMsg, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text("Deshacer", color = C.Amber, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Haptics.tick(ctx); Undo.run() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp))
-            }
-        }
+        UndoBar(visible = !editing)
         PullToRefreshDefaults.Indicator(
             state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
             containerColor = C.Card, color = C.Amber,
@@ -658,6 +663,8 @@ private fun FolderGlyph(color: Color) = Canvas(Modifier.size(18.dp)) {
 /** Tarjeta con prender/apagar todo (casa entera o carpeta). */
 @Composable
 fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
+    // Sin cartel (carpetas): prende o apaga al toque y ofrece Deshacer.
+    fun direct(on: Boolean) = Undo.setAll(items.filter { it.switchable }, on, if (on) "Prendí $title" else "Apagué $title")
     val sw = items.filter { it.switchable }
     val onN = sw.count { it.on }
     var ask by remember { mutableStateOf<Boolean?>(null) }
@@ -682,18 +689,19 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HeroButton("Apagar", false, Modifier.weight(1f)) { if (confirm) ask = false else setItems(sw, false) }
-                HeroButton("Prender", true, Modifier.weight(1f)) { if (confirm) ask = true else setItems(sw, true) }
+                HeroButton("Apagar", false, Modifier.weight(1f)) { if (confirm) ask = false else direct(false) }
+                HeroButton("Prender", true, Modifier.weight(1f)) { if (confirm) ask = true else direct(true) }
             }
         }
     }
     ask?.let { on ->
         AlertDialog(
             onDismissRequest = { ask = null },
-            title = { Text(if (on) "¿Prender todo?" else "¿Apagar todo?") },
-            text = { Text(if (on) "Se prenden todas las luces y enchufes de la casa." else "Se apagan todas las luces y enchufes de la casa.") },
-            confirmButton = { TextButton({ ask = null; Undo.setAll(sw, on, if (on) "Prendí todo" else "Apagué todo") }) { Text("Sí") } },
-            dismissButton = { TextButton({ ask = null }) { Text("Cancelar") } },
+            containerColor = C.Card,
+            title = { Text(if (on) "¿Prender todo?" else "¿Apagar todo?", color = C.Text, fontWeight = FontWeight.SemiBold) },
+            text = { Text(if (on) "Se prenden todas las luces y enchufes de la casa." else "Se apagan todas las luces y enchufes de la casa.", color = C.Sub) },
+            confirmButton = { TextButton({ ask = null; Undo.setAll(sw, on, if (on) "Prendí todo" else "Apagué todo") }) { Text("Sí", color = C.Amber, fontWeight = FontWeight.SemiBold) } },
+            dismissButton = { TextButton({ ask = null }) { Text("Cancelar", color = C.Sub) } },
         )
     }
 }
@@ -771,9 +779,9 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                                     // Apaga la aspiradora donde está (no la manda a la base).
                                     Casa.send(d.id, *d.vacuumStopCmds().toTypedArray())
                                 } else {
-                                    // Arranca la limpieza automática por defecto (con la limpieza larga si está elegida).
+                                    // Arranca la limpieza automática por defecto.
                                     val auto = d.functions["mode"]?.range?.firstOrNull { m -> m == "smart" || m == "auto" }
-                                    Limpieza.arrancar(ctx, d, auto)
+                                    Limpieza.arrancar(d, auto)
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -851,7 +859,7 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
             if (!editing && sw.isNotEmpty()) {
                 Box(
                     Modifier.size(36.dp).clip(CircleShape).background(if (onN > 0) tint.solid else C.Card2)
-                        .clickable { setItems(sw, onN == 0) },
+                        .clickable { Undo.setAll(sw, onN == 0, if (onN == 0) "Prendí ${f.name}" else "Apagué ${f.name}") },
                     contentAlignment = Alignment.Center,
                 ) { PowerGlyph(Modifier.size(14.dp), if (onN > 0) C.OnAccent else C.Sub) }
             }
@@ -884,6 +892,7 @@ fun FolderScreen(id: String) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     BackHandler(enabled = editing) { editing = false }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Header(f.name, if (editing) "Arrastrá para ordenar" else null, onBack = { Nav.back() }) {
             Text(if (editing) "Listo" else "Editar", color = if (editing) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
@@ -925,16 +934,19 @@ fun FolderScreen(id: String) {
                 modifier = Modifier.padding(top = 14.dp).clip(RoundedCornerShape(50)).clickable { askDissolve = true }
                     .padding(horizontal = 8.dp, vertical = 10.dp))
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(80.dp))
+    }
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp)) { UndoBar(visible = !editing) }
     }
     sheet?.let { k -> QuickSheet(k, byKey) { sheet = null } }
     if (rename) NameDialog("Nombre de la carpeta", f.name, onDismiss = { rename = false }) { Layout.rename(id, it); rename = false }
     if (askDissolve) AlertDialog(
         onDismissRequest = { askDissolve = false },
-        title = { Text("¿Desarmar \"${f.name}\"?") },
-        text = { Text("Los equipos vuelven a la pantalla principal. No se borra nada.") },
-        confirmButton = { TextButton({ askDissolve = false; Layout.dissolve(id); Nav.back() }) { Text("Desarmar") } },
-        dismissButton = { TextButton({ askDissolve = false }) { Text("Cancelar") } },
+        containerColor = C.Card,
+        title = { Text("¿Desarmar \"${f.name}\"?", color = C.Text, fontWeight = FontWeight.SemiBold) },
+        text = { Text("Los equipos vuelven a la pantalla principal. No se borra nada.", color = C.Sub) },
+        confirmButton = { TextButton({ askDissolve = false; Layout.dissolve(id); Nav.back() }) { Text("Desarmar", color = C.Amber, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton({ askDissolve = false }) { Text("Cancelar", color = C.Sub) } },
     )
 }
 

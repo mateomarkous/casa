@@ -589,9 +589,10 @@ object Widgets {
                     tile.setImageViewBitmap(R.id.wticon, iconBitmap(e.icon, if (e.on) Color.White else tint.solid))
                     tile.setInt(R.id.wtdot, "setBackgroundResource", if (e.on) R.drawable.w_dot_on else R.drawable.w_dot_off)
                     tile.setTextViewText(R.id.wtname, e.name)
-                    tile.setTextColor(R.id.wtname, if (e.on) 0xFFFFFFFF.toInt() else 0xFFF2F2F5.toInt())
+                    // apagado: color del archivo de colores, que sigue el modo claro u oscuro del celu
+                    if (e.on) tile.setTextColor(R.id.wtname, 0xFFFFFFFF.toInt())
                     tile.setTextViewText(R.id.wtsub, e.sub.ifBlank { if (e.on) "Prendido" else "Apagado" })
-                    tile.setTextColor(R.id.wtsub, if (e.on) 0xD9FFFFFF.toInt() else 0xFF9A9AA6.toInt())
+                    if (e.on) tile.setTextColor(R.id.wtsub, 0xD9FFFFFF.toInt())
                     val pi = PendingIntent.getBroadcast(ctx, 100 + i,
                         Intent(ctx, CasaWidget::class.java).setAction(ACTION).putExtra("i", i),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

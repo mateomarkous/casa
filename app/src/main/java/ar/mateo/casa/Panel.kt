@@ -173,9 +173,8 @@ fun PanelCard() {
     var tick by remember { mutableIntStateOf(0) }
     val entries = remember(tick) { Widgets.load(ctx, "qs_all") }
     val favs = remember(tick) { PanelFavs.keys() }
-    CardBox(Modifier.fillMaxWidth()) {
+    FoldCard("Botones del panel", when (favs.size) { 0 -> "Sin favoritos"; 1 -> "1 favorito"; else -> "${favs.size} favoritos" }, Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Botones del panel", color = C.Text, fontWeight = FontWeight.SemiBold)
             Text(
                 "Bajá el panel del celular, tocá el lápiz y arrastrá los botones de Casa que quieras: Me voy, Apagar todo, Aspiradora y Favorito 1, 2 y 3.",
                 color = C.Sub, fontSize = 13.sp,

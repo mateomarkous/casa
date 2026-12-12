@@ -153,9 +153,8 @@ fun RespaldoCard() {
         }
     }
 
-    CardBox(Modifier.fillMaxWidth()) {
+    FoldCard("Copia de tu armado", "Guardar o restaurar", Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Copia de tu armado", color = C.Text, fontWeight = FontWeight.SemiBold)
             Text(
                 "Guarda carpetas, orden, horarios, íconos, colores, nombres y ajustes en un archivo. Elegí Drive al guardarla y, si cambiás de celu o reinstalás, la restaurás desde acá. No lleva tus sesiones ni claves.",
                 color = C.Sub, fontSize = 13.sp,

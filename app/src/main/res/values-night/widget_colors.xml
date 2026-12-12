@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colores del widget en modo oscuro (los de siempre) -->
+<resources>
+    <color name="w_card">#FF141416</color>
+    <color name="w_tile_off">#FF26262B</color>
+    <color name="w_btn">#FF26262B</color>
+    <color name="w_dot_off">#FF45454D</color>
+    <color name="w_title">#FFF5F5F7</color>
+    <color name="w_sub">#FF8E8E99</color>
+    <color name="w_refresh">#FFE8E8EC</color>
+    <color name="w_tile_name">#FFF2F2F5</color>
+    <color name="w_tile_sub">#FF9A9AA6</color>
+</resources>

@@ -492,7 +492,9 @@ fun ChargerCard() {
     val on = remember(tick) { PhoneCharge.enabled }
     val lvl by PhoneCharge.level
     remember { PhoneCharge.read(ctx) }
-    CardBox(Modifier.fillMaxWidth()) {
+    val tgResumen = remember(tick) { PhoneCharge.target }
+    val resumen = if (on) "Prendido · al $tgResumen% · ${keys.size} " + (if (keys.size == 1) "enchufe" else "enchufes") else "Apagado"
+    FoldCard("Cargador del celu", resumen, Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

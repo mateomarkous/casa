@@ -245,6 +245,27 @@ object Casa {
         }
     }
 
+    private val docking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Manda la aspiradora a la base y que se quede (ver Limpieza.aLaBase). */
+    fun dock(deviceId: String) {
+        val d = devices[deviceId] ?: return
+        val cmd = d.vacuumDockCmd() ?: return
+        val a = apis[d.account] ?: return
+        if (!docking.add(deviceId)) return // ya la estoy mandando (doble toque)
+        busy[deviceId] = true
+        io.execute {
+            try { Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd)); ui { error.value = null } }
+            catch (e: Exception) { ui { error.value = "No se pudo: " + friendly(e) } }
+            finally {
+                // la escena espera 2 segundos antes de mandarla: miro el estado un poco después
+                Thread.sleep(4000)
+                docking.remove(deviceId)
+                ui { busy.remove(deviceId); refreshOne(deviceId) }
+            }
+        }
+    }
+
     private fun sendGoogle(deviceId: String, cmds: List<Pair<String, Any?>>) {
         val ctx = appCtx ?: return
         val before = devices[deviceId]?.bool(GHome.SWITCH)

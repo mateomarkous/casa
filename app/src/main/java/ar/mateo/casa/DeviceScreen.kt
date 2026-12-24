@@ -344,7 +344,7 @@ private fun VacuumPanel(d: Device) {
             // Apagar = frena donde está (limpiando o volviendo a la base). Limpiar = sigue o arranca.
             if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray()) else Limpieza.arrancar(d, null)
         }
-        d.vacuumDockCmd()?.let { cmd -> BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.send(d.id, cmd) } }
+        if (d.vacuumDockCmd() != null) BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.dock(d.id) }
     }
 
     // Modos como tarjetas con ícono: tocar = limpiar en ese modo

@@ -201,6 +201,9 @@ object Schedules {
                 }
             } else {
             val apis = Casa.allApis(ctx)
+            val cmds = s.commands.map { it.first to it.second }
+            // "Volver a la base" usa la escena de Tuya para que se quede (ver Limpieza)
+            val baseHome = if (Limpieza.esOrdenBase(cmds)) DeviceCache.read().firstOrNull { it.id == s.deviceId }?.homeId else null
             if (apis.isEmpty()) err = "La app no tiene sesión de Tuya"
             else {
                 for (attempt in 1..4) {
@@ -208,7 +211,10 @@ object Schedules {
                     err = null
                     var ok = false
                     for (api in apis) {
-                        try { api.send(s.deviceId, s.commands.map { it.first to it.second }); ok = true; break }
+                        try {
+                            if (baseHome != null) Limpieza.aLaBase(api, s.deviceId, baseHome, cmds) else api.send(s.deviceId, cmds)
+                            ok = true; break
+                        }
                         catch (e: Exception) { err = Casa.friendly(e) }
                     }
                     if (ok) { err = null; break }

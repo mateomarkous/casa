@@ -44,6 +44,41 @@ object Limpieza {
         return Bg.send(ctx, d.id, cmds)
     }
 
+    // ---------- Volver a la base ----------
+    // En Tuya hay una automatización ("limpieza larga") que vuelve a prender la aspiradora cuando se va a la base
+    // con batería. Para que se quede, Mateo armó en Tuya la escena "Volver a base": pausa esa automatización y
+    // la manda a la base (otra automatización la reactiva cuando empieza a cargar). Por eso, si la escena existe,
+    // Casa la usa en vez de mandar la orden directa. Si no existe, manda la orden de siempre.
+    private val ESCENA_BASE = setOf("volver a base", "volver a la base", "a la base")
+
+    fun esEscenaBase(nombre: String): Boolean = nombre.trim().lowercase().replace(Regex("\\s+"), " ") in ESCENA_BASE
+
+    /** Es la orden de volver a la base (y no otra). */
+    fun esOrdenBase(cmds: List<Pair<String, Any?>>): Boolean = cmds.any { (c, v) ->
+        val t = TuyaApi.toJson(v).toString().trim('"')
+        (c == "mode" && t == "chargego") || (c == "switch_charge" && t == "true")
+    }
+
+    /** Corre la escena de Tuya. Devuelve false si la escena no existe; si Tuya falla, tira el error. */
+    private fun porEscena(a: TuyaApi, homeId: String): Boolean {
+        val s = a.scenes(homeId).firstOrNull { esEscenaBase(it.name) } ?: return false
+        a.triggerScene(homeId, s.id)
+        return true
+    }
+
+    /** Manda la aspiradora a la base para que se quede. Usa internet: llamar siempre desde un hilo aparte. */
+    fun aLaBase(a: TuyaApi, deviceId: String, homeId: String, cmds: List<Pair<String, Any?>>) {
+        if (!porEscena(a, homeId)) a.send(deviceId, cmds)
+    }
+
+    /** Sin pantalla (batería baja): prueba cada cuenta hasta que una la acepte. */
+    fun aLaBaseBg(ctx: Context, d: Device, cmd: Pair<String, Any?>): Boolean {
+        for (a in Casa.allApis(ctx)) {
+            try { aLaBase(a, d.id, d.homeId, listOf(cmd)); return true } catch (_: Exception) {}
+        }
+        return false
+    }
+
     /** Borra lo que haya quedado guardado de la limpieza larga (#71), incluido un "Volver a la base" pendiente. */
     fun limpiarRestos(ctx: Context) {
         try {

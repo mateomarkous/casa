@@ -67,7 +67,7 @@ object Watcher {
                     Store.putString(lbk, "1")
                     if (on("lowbat")) {
                         val cmd = d.vacuumDockCmd()
-                        val sent = cmd != null && Bg.send(ctx, d.id, listOf(cmd))
+                        val sent = cmd != null && Limpieza.aLaBaseBg(ctx, d, cmd)
                         notify(ctx, d.id.hashCode() + 1, "${d.name}: batería baja",
                             if (sent) "Tenía $bat% y estaba fuera de la base: la mandé a cargar." else "Tiene $bat% y está fuera de la base.")
                     }

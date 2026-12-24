@@ -476,7 +476,7 @@ fun meVoy() {
     // Deshacer: vuelvo a prender lo que estaba prendido y mando la aspiradora a la base.
     if (wereOn.isNotEmpty() || started.isNotEmpty()) Undo.offer("Me voy: apagué todo") {
         setItems(wereOn, true)
-        started.forEach { d -> d.vacuumDockCmd()?.let { Casa.send(d.id, it) } ?: d.vacuumStartCode()?.let { Casa.send(d.id, it to false) } }
+        started.forEach { d -> d.vacuumDockCmd()?.let { Casa.dock(d.id) } ?: d.vacuumStartCode()?.let { Casa.send(d.id, it to false) } }
     }
 }
 

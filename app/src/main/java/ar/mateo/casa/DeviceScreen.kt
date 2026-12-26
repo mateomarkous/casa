@@ -346,6 +346,15 @@ private fun VacuumPanel(d: Device) {
         }
         if (d.vacuumDockCmd() != null) BigButton("Volver a la base", Modifier.weight(1f), accent = C.Teal, filled = false) { Casa.dock(d.id) }
     }
+    // Sigue limpiando hasta quedarse sin batería: si corta sola, Tuya la vuelve a arrancar
+    if (start != null) {
+        val ctx = LocalContext.current
+        BigButton("Limpieza larga", Modifier.fillMaxWidth().padding(top = 12.dp), accent = C.Teal, filled = false) {
+            Casa.larga(d.id) { err ->
+                android.widget.Toast.makeText(ctx, err ?: "Limpieza larga activada", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     // Modos como tarjetas con ícono: tocar = limpiar en ese modo
     val modes = d.vacuumModes()

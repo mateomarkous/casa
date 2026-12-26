@@ -29,6 +29,7 @@ object Limpieza {
     /** Desde la app (botón Limpiar, un modo, la tarjeta del inicio o Me voy). [mode] = null sigue con el actual. */
     fun arrancar(d: Device, mode: String?) {
         val cmds = ordenes(d, mode) ?: return
+        largaPedida = 0L
         if (trabada(d)) {
             Casa.send(d.id, d.vacuumStartCode()!! to false)
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Casa.send(d.id, *cmds.toTypedArray()) }, PAUSA_MS)
@@ -51,7 +52,9 @@ object Limpieza {
     // Casa la usa en vez de mandar la orden directa. Si no existe, manda la orden de siempre.
     private val ESCENA_BASE = setOf("volver a base", "volver a la base", "a la base")
 
-    fun esEscenaBase(nombre: String): Boolean = nombre.trim().lowercase().replace(Regex("\\s+"), " ") in ESCENA_BASE
+    private fun limpio(nombre: String) = nombre.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    fun esEscenaBase(nombre: String): Boolean = limpio(nombre) in ESCENA_BASE
 
     /** Es la orden de volver a la base (y no otra). */
     fun esOrdenBase(cmds: List<Pair<String, Any?>>): Boolean = cmds.any { (c, v) ->
@@ -60,8 +63,8 @@ object Limpieza {
     }
 
     /** Corre la escena de Tuya. Devuelve false si la escena no existe; si Tuya falla, tira el error. */
-    private fun porEscena(a: TuyaApi, homeId: String): Boolean {
-        val s = a.scenes(homeId).firstOrNull { esEscenaBase(it.name) } ?: return false
+    private fun porEscena(a: TuyaApi, homeId: String, es: (String) -> Boolean = ::esEscenaBase): Boolean {
+        val s = a.scenes(homeId).firstOrNull { es(it.name) } ?: return false
         a.triggerScene(homeId, s.id)
         return true
     }
@@ -77,6 +80,30 @@ object Limpieza {
             try { aLaBase(a, d.id, d.homeId, listOf(cmd)); return true } catch (_: Exception) {}
         }
         return false
+    }
+
+    // ---------- Limpieza larga ----------
+    // Por defecto la limpieza es normal: la automatización "limpieza larga" de Tuya está apagada. La escena
+    // "Iniciar limpieza larga" prende la aspiradora y a los 10 segundos activa esa automatización; otra
+    // ("Terminar limpieza larga") la apaga cuando empieza a cargar. Todo corre en Tuya: Casa solo da la orden.
+    private val ESCENA_LARGA = setOf("iniciar limpieza larga", "arrancar limpieza larga")
+
+    /** Tiempo que puede tardar la escena en activar la automatización, contado desde que se pidió (con margen). */
+    const val LARGA_MS = 17_000L
+
+    /** Cuándo se pidió la última limpieza larga (0 = ninguna, o después se pidió otra cosa). */
+    @Volatile var largaPedida = 0L
+
+    /** Activa la limpieza larga. Devuelve false si la escena no existe en Tuya. Llamar desde un hilo aparte. */
+    fun activarLarga(a: TuyaApi, homeId: String): Boolean = porEscena(a, homeId) { limpio(it) in ESCENA_LARGA }
+
+    /** Sin pantalla (Me voy desde la cortina o un acceso). Si la escena no existe, queda la limpieza normal. */
+    fun activarLargaBg(ctx: Context, d: Device): Boolean {
+        var error = false
+        for (a in Casa.allApis(ctx)) {
+            try { if (activarLarga(a, d.homeId)) return true } catch (_: Exception) { error = true }
+        }
+        return !error
     }
 
     /** Borra lo que haya quedado guardado de la limpieza larga (#71), incluido un "Volver a la base" pendiente. */

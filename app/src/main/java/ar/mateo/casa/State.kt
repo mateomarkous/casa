@@ -255,7 +255,9 @@ object Casa {
         if (!docking.add(deviceId)) return // ya la estoy mandando (doble toque)
         busy[deviceId] = true
         io.execute {
-            try { Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd)); ui { error.value = null } }
+            try {
+                Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd)); ui { error.value = null }
+            }
             catch (e: Exception) { ui { error.value = "No se pudo: " + friendly(e) } }
             finally {
                 // la escena espera 2 segundos antes de mandarla: miro el estado un poco después
@@ -263,6 +265,33 @@ object Casa {
                 docking.remove(deviceId)
                 ui { busy.remove(deviceId); refreshOne(deviceId) }
             }
+            // Si recién se había pedido limpieza larga, Tuya todavía puede activarla: repito la orden cuando ya pasó.
+            val t = Limpieza.largaPedida
+            val falta = t + Limpieza.LARGA_MS - System.currentTimeMillis()
+            if (t > 0 && falta > 0) try {
+                Thread.sleep(falta)
+                if (Limpieza.largaPedida == t) Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd))
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Limpieza larga: arranca en Auto (si ya está limpiando, sigue como está) y activa en Tuya que vuelva a salir
+     * si corta sola. [done] recibe null si salió bien, o el motivo.
+     */
+    fun larga(deviceId: String, done: (String?) -> Unit = {}) {
+        val d = devices[deviceId] ?: return
+        val a = apis[d.account] ?: return
+        val trabada = Limpieza.trabada(d)
+        if (!d.vacuumCleaning()) Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" })
+        Limpieza.largaPedida = System.currentTimeMillis()
+        io.execute {
+            val r = try {
+                Thread.sleep(if (trabada) 3000 else 1000) // que primero llegue la orden de arrancar
+                if (Limpieza.activarLarga(a, d.homeId)) null
+                else "Limpieza normal: falta en Tuya la escena \"Iniciar limpieza larga\""
+            } catch (e: Exception) { "No pude activar la limpieza larga: " + friendly(e) }
+            ui { done(r) }
         }
     }
 

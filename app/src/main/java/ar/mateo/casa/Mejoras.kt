@@ -470,8 +470,9 @@ fun meVoy() {
     val wereOn = sw.filter { it.on }
     setItems(sw, false)
     val started = Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online && !it.vacuumCleaning() }
-    started.forEach { d ->
-        Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" })
+    // Siempre en limpieza larga (si ya estaba limpiando, pasa a larga)
+    Casa.devices.values.filter { it.kind() == Kind.VACUUM && it.online }.forEach { d ->
+        Casa.larga(d.id) { err -> if (err != null) Casa.error.value = err }
     }
     // Deshacer: vuelvo a prender lo que estaba prendido y mando la aspiradora a la base.
     if (wereOn.isNotEmpty() || started.isNotEmpty()) Undo.offer("Me voy: apagué todo") {
@@ -490,7 +491,7 @@ fun meVoyBg(ctx: Context): Boolean {
     val fresh = Watcher.fresh(ctx)
     vacs.forEach { c ->
         val d = fresh?.firstOrNull { it.id == c.id }?.let { f -> c.copy(status = f.status) } ?: c
-        d.autoStartCmds()?.let { if (!Limpieza.arrancarBg(ctx, d, it)) ok = false }
+        d.autoStartCmds()?.let { if (!Limpieza.arrancarBg(ctx, d, it) || !Limpieza.activarLargaBg(ctx, d)) ok = false }
     }
     return ok
 }

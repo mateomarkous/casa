@@ -589,7 +589,7 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
         onDismissRequest = { askBye = false },
         containerColor = C.Card,
         title = { Text("¿Te vas?", color = C.Text, fontWeight = FontWeight.SemiBold) },
-        text = { Text("Apago todo lo prendido y arranco la aspiradora en Auto.", color = C.Sub) },
+        text = { Text("Apago todo lo prendido y arranco la aspiradora en limpieza larga.", color = C.Sub) },
         confirmButton = {
             androidx.compose.material3.TextButton({ askBye = false; Haptics.tick(byeCtx); meVoy() }) {
                 Text("Me voy", color = C.Amber, fontWeight = FontWeight.SemiBold)

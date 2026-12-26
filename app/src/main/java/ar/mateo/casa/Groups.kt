@@ -968,9 +968,9 @@ fun FolderTile(f: Folder, byKey: Map<String, Item>, editing: Boolean, highlight:
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { it ->
                             Box(
-                                Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(if (it.on) tint.solid else C.Card2),
+                                Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(if (it.on) tint.solid else C.Card2),
                                 contentAlignment = Alignment.Center,
-                            ) { Canvas(Modifier.size(12.dp)) { drawIcon(Looks.iconFor(it), if (it.on) Color.White else C.Sub) } }
+                            ) { Canvas(Modifier.size(16.dp)) { drawIcon(Looks.iconFor(it), if (it.on) Color.White else C.Sub) } }
                         }
                     }
                 }

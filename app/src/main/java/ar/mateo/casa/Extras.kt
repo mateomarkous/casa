@@ -73,7 +73,7 @@ object Looks {
         Tint("pink", Color(0xFFFF82B5), Color(0xFFE5457F), Color(0xFFF2609A)),
         Tint("teal", Color(0xFF52D3EA), Color(0xFF1C9AC2), Color(0xFF34B5D6)),
     )
-    val icons = listOf("bulb", "lamp", "plug", "charger", "tv", "fan", "switch", "vacuum", "star", "moon", "bolt", "heart")
+    val icons = listOf("bulb", "lamp", "plug", "battery", "charger", "tv", "fan", "switch", "vacuum", "star", "moon", "bolt", "heart")
 
     /** Para que la pantalla se redibuje al cambiar algo. */
     val version = mutableStateOf(0)
@@ -89,7 +89,16 @@ object Looks {
     fun defaultIcon(kind: Kind) = when (kind) {
         Kind.LIGHT -> "bulb"; Kind.PLUG -> "plug"; Kind.SWITCH -> "switch"; Kind.VACUUM -> "vacuum"; Kind.OTHER -> "star"
     }
-    fun iconFor(it: Item) = icon(it.key) ?: defaultIcon(it.kind)
+    /** El que eligió Mateo; si no eligió, un enchufe se dibuja según su nombre: cargador = batería, luz = lamparita. */
+    fun iconFor(it: Item): String {
+        icon(it.key)?.let { i -> return i }
+        if (it.kind == Kind.PLUG) {
+            val n = "${it.label} ${it.dev.name}".lowercase()
+            if ("cargador" in n) return "battery"
+            if (Regex("\\b(luz|luces|led|l[aá]mparas?|velador)\\b").containsMatchIn(n)) return "bulb"
+        }
+        return defaultIcon(it.kind)
+    }
 }
 
 fun DrawScope.drawIcon(name: String, color: Color) {
@@ -105,6 +114,12 @@ fun DrawScope.drawIcon(name: String, color: Color) {
             drawPath(p, color, style = st)
             drawLine(color, Offset(w / 2, w * 0.45f), Offset(w / 2, w * 0.88f), st.width, StrokeCap.Round)
             drawLine(color, Offset(w * 0.3f, w * 0.92f), Offset(w * 0.7f, w * 0.92f), st.width, StrokeCap.Round)
+        }
+        "battery" -> {
+            drawRoundRect(color, Offset(w * 0.04f, w * 0.24f), Size(w * 0.8f, w * 0.52f), CornerRadius(w * 0.14f), style = st)
+            drawLine(color, Offset(w * 0.96f, w * 0.42f), Offset(w * 0.96f, w * 0.58f), st.width, StrokeCap.Round)
+            val p = Path().apply { moveTo(w * 0.49f, w * 0.34f); lineTo(w * 0.34f, w * 0.52f); lineTo(w * 0.54f, w * 0.52f); lineTo(w * 0.4f, w * 0.67f) }
+            drawPath(p, color, style = Stroke(w * 0.08f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         }
         "charger" -> {
             drawRoundRect(color, Offset(w * 0.25f, w * 0.05f), Size(w * 0.5f, w * 0.9f), CornerRadius(w * 0.1f), style = st)

@@ -197,9 +197,17 @@ fun DrawScope.drawKind(kind: Kind, color: Color) {
     val st = Stroke(w * 0.09f, cap = StrokeCap.Round)
     when (kind) {
         Kind.LIGHT -> {
-            drawCircle(color, w * 0.3f, Offset(w / 2, w * 0.4f), style = st)
-            drawLine(color, Offset(w * 0.38f, w * 0.82f), Offset(w * 0.62f, w * 0.82f), st.width, StrokeCap.Round)
-            drawLine(color, Offset(w * 0.42f, w * 0.97f), Offset(w * 0.58f, w * 0.97f), st.width, StrokeCap.Round)
+            // lamparita: bulbo que se angosta hacia la rosca
+            val p = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.38f, w * 0.72f)
+                cubicTo(w * 0.38f, w * 0.6f, w * 0.18f, w * 0.56f, w * 0.18f, w * 0.36f)
+                cubicTo(w * 0.18f, w * 0.18f, w * 0.32f, w * 0.05f, w * 0.5f, w * 0.05f)
+                cubicTo(w * 0.68f, w * 0.05f, w * 0.82f, w * 0.18f, w * 0.82f, w * 0.36f)
+                cubicTo(w * 0.82f, w * 0.56f, w * 0.62f, w * 0.6f, w * 0.62f, w * 0.72f)
+                close()
+            }
+            drawPath(p, color, style = Stroke(st.width, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            drawLine(color, Offset(w * 0.41f, w * 0.92f), Offset(w * 0.59f, w * 0.92f), st.width, StrokeCap.Round)
         }
         Kind.PLUG -> {
             drawCircle(color, w * 0.45f, Offset(w / 2, w / 2), style = st)

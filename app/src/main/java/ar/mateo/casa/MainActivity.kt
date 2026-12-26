@@ -413,6 +413,12 @@ fun SettingsScreen() {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Header("Ajustes", onBack = { Nav.back() })
+        CardBox(Modifier.fillMaxWidth(), onClick = { HomeUi.editing = true; Nav.back() }) {
+            Column {
+                Text("Ordenar el inicio", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Mover tarjetas y armar carpetas", color = C.Sub, fontSize = 13.sp)
+            }
+        }
         FoldCard("Apariencia", when (ThemeState.mode) { "light" -> "Claro"; "dark" -> "Oscuro"; else -> "Automático" }, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Segmented(listOf("system" to "Automático", "light" to "Claro", "dark" to "Oscuro"), ThemeState.mode, C.Amber) { ThemeState.set(it) }

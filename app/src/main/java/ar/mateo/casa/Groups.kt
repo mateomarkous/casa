@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -329,6 +330,8 @@ fun ReorderGrid(
     canMerge: (String, String) -> Boolean,
     onMerge: (String, String) -> Unit,
     onLongPress: (String) -> Unit = {},
+    /** Tarjeta fija después de la última (no se ordena). */
+    tail: (@Composable () -> Unit)? = null,
     tile: @Composable (key: String, highlight: Boolean) -> Unit,
 ) {
     val gap = 14.dp
@@ -354,11 +357,15 @@ fun ReorderGrid(
         val ctx = androidx.compose.ui.platform.LocalContext.current
         var moved by remember { mutableStateOf(0f) }
         fun slot(i: Int) = Offset((i % 2) * (wPx + gPx), (i / 2) * (hPx + gPx))
-        val rows = (keys.size + 1) / 2
+        val rows = (keys.size + (if (tail != null) 1 else 0) + 1) / 2
         val wiggle = rememberInfiniteTransition(label = "w")
             .animateFloat(-1f, 1f, infiniteRepeatable(tween(150), RepeatMode.Reverse), label = "wa")
 
         Box(Modifier.fillMaxWidth().height(if (rows == 0) 0.dp else tileH * rows + gap * (rows - 1))) {
+            if (tail != null) {
+                val p = slot(keys.size)
+                Box(Modifier.offset { IntOffset(p.x.roundToInt(), p.y.roundToInt()) }.size(tileW, tileH)) { tail() }
+            }
             keys.forEachIndexed { i, k ->
                 key(k) {
                     val anim = remember { Animatable(slot(i), Offset.VectorConverter) }
@@ -448,6 +455,7 @@ fun HomeDevices(onSettings: () -> Unit) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val editing = HomeUi.editing
+    BackHandler(enabled = onlyOn && !editing) { onlyOn = false }
     BackHandler(enabled = editing) { HomeUi.stop() }
     val rootKeys = Layout.root.filter { if (Layout.isFolder(it)) Layout.folders.containsKey(Layout.fid(it)) else byKey.containsKey(it) }
     // El widget y el botón de la cortina se actualizan con lo que se ve acá
@@ -463,9 +471,11 @@ fun HomeDevices(onSettings: () -> Unit) {
     }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (editing) EditHeader { askNew = true }
-            else Greeting(all, loading, onlyOn, { onlyOn = !onlyOn }, onSettings)
+            else Greeting(onSettings)
             ErrorBanner()
-            if (!editing) GroupHero("Toda la casa", all, confirm = true, compact = true)
+            if (!editing) GroupHero("Toda la casa", all, confirm = true, compact = true,
+                nota = if (loading && all.isEmpty()) "Cargando…" else if (onlyOn) "Solo lo prendido · ver todo" else null,
+                onResumen = { onlyOn = !onlyOn })
             if (onlyOn && !editing) {
                 val on = all.filter { it.on }
                 if (on.isEmpty()) Text("No hay nada prendido.", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp))
@@ -495,6 +505,7 @@ fun HomeDevices(onSettings: () -> Unit) {
                     canMerge = { a, b -> !Layout.isFolder(a) || Layout.isFolder(b) },
                     onMerge = { a, b -> Layout.merge(a, b)?.let { renameId = it } },
                     onLongPress = { sheet = it },
+                    tail = if (editing || all.isEmpty()) null else ({ ByeTile() }),
                 ) { k, hl ->
                     if (Layout.isFolder(k)) {
                         val f = Layout.folders[Layout.fid(k)]
@@ -554,13 +565,10 @@ private fun tapItem(it: Item, ctx: android.content.Context) {
 }
 
 @Composable
-private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggleOn: () -> Unit, onSettings: () -> Unit) {
+private fun Greeting(onSettings: () -> Unit) {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val hello = when (h) { in 6..12 -> "Buen día"; in 13..19 -> "Buenas tardes"; else -> "Buenas noches" }
     val home = Casa.homes.firstOrNull()?.name?.trim(' ', '.')?.ifBlank { null } ?: "Mi casa"
-    val onN = all.count { it.on }
-    var askBye by remember { mutableStateOf(false) }
-    val byeCtx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
@@ -580,15 +588,35 @@ private fun Greeting(all: List<Item>, loading: Boolean, onlyOn: Boolean, onToggl
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip(
-                if (loading && all.isEmpty()) "Cargando…" else if (onN == 0) "Todo apagado" else "$onN prendido${if (onN > 1) "s" else ""}",
-                onlyOn, onClick = onToggleOn,
-            )
-            Chip("Ordenar", false) { HomeUi.editing = true }
-            Chip("Me voy", false) { askBye = true }
+    }
+}
+
+/** "Me voy": tarjeta del inicio que va después de los equipos. Pide confirmación. */
+@Composable
+private fun ByeTile() {
+    var askBye by remember { mutableStateOf(false) }
+    val byeCtx = androidx.compose.ui.platform.LocalContext.current
+    Column(
+        Modifier.fillMaxSize()
+            .shadow(10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(tileShape())
+            .background(Brush.verticalGradient(listOf(C.CardTop, C.Card)))
+            .border(1.dp, C.Line, tileShape())
+            .clickable { Haptics.tick(byeCtx); askBye = true }
+            .padding(16.dp),
+    ) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(C.AmberDim), contentAlignment = Alignment.Center) {
+            // puerta con flecha de salida (la misma del botón de la cortina)
+            Canvas(Modifier.size(24.dp)) {
+                val u = size.minDimension / 24f
+                fun l(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(C.Amber, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), 2f * u, StrokeCap.Round)
+                l(10f, 4f, 5f, 4f); l(5f, 4f, 5f, 20f); l(5f, 20f, 10f, 20f)
+                l(14f, 8f, 18f, 12f); l(18f, 12f, 14f, 16f); l(18f, 12f, 9f, 12f)
+            }
         }
+        Spacer(Modifier.weight(1f))
+        Text("Me voy", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("Apaga todo y hace limpieza larga", color = C.Sub, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     if (askBye) androidx.compose.material3.AlertDialog(
         onDismissRequest = { askBye = false },
@@ -665,9 +693,9 @@ private fun FolderGlyph(color: Color) = Canvas(Modifier.size(18.dp)) {
     for (x in 0..1) for (y in 0..1) drawCircle(color, r, Offset(w * (0.27f + 0.46f * x), w * (0.27f + 0.46f * y)))
 }
 
-/** Tarjeta con prender/apagar todo (casa entera o carpeta). */
+/** Tarjeta con prender/apagar todo (casa entera o carpeta). [nota] reemplaza el resumen; [onResumen] = tocar el texto (solo compacta). */
 @Composable
-fun GroupHero(title: String, items: List<Item>, confirm: Boolean, compact: Boolean = false) {
+fun GroupHero(title: String, items: List<Item>, confirm: Boolean, compact: Boolean = false, nota: String? = null, onResumen: (() -> Unit)? = null) {
     // Sin cartel (carpetas): prende o apaga al toque y ofrece Deshacer.
     fun direct(on: Boolean) = Undo.setAll(items.filter { it.switchable }, on, if (on) "Prendí $title" else "Apagué $title")
     val sw = items.filter { it.switchable }
@@ -684,14 +712,14 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean, compact: Boole
             .padding(start = 18.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).let { m -> if (onResumen != null) m.clickable(onClick = onResumen) else m }) {
             Text(title, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(resumen, color = C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(nota ?: resumen, color = if (nota != null) C.Amber else C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (sw.isNotEmpty()) {
-            SmallButton("Apagar", false) { if (confirm) ask = false else direct(false) }
+            SmallButton("Off", false) { if (confirm) ask = false else direct(false) }
             Spacer(Modifier.width(8.dp))
-            SmallButton("Prender", true) { if (confirm) ask = true else direct(true) }
+            SmallButton("On", true) { if (confirm) ask = true else direct(true) }
         }
     } else Column(
         Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 18.dp)
@@ -729,7 +757,7 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean, compact: Boole
 
 @Composable
 private fun SmallButton(text: String, light: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(42.dp).shadow(if (light) 8.dp else 0.dp, RoundedCornerShape(14.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+    Modifier.height(42.dp).widthIn(min = 56.dp).shadow(if (light) 8.dp else 0.dp, RoundedCornerShape(14.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
         .clip(RoundedCornerShape(14.dp)).background(if (light) C.Amber else C.Card2).clickable(onClick = onClick).padding(horizontal = 13.dp),
     contentAlignment = Alignment.Center,
 ) { Text(text, color = if (light) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }

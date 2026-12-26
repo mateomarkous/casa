@@ -1,0 +1,52 @@
+== Antes (v88), solo para comparar
+Performing Streamed Install
+Success
+CompletedProcess(args=['adb', 'shell', "cat /data/local/tmp/casa.xml | run-as ar.mateo.casa sh -c 'mkdir -p shared_prefs; cat > shared_prefs/casa.xml; ls -l shared_prefs'"], returncode=0, stdout='total 8\n-rw-rw-rw- 1 u0_a192 u0_a192 922 2026-12-26 18:50 casa.xml\n', stderr='')
+   procesador en 30 s con la pantalla quieta (centésimas de segundo): [154, 129]
+== Versión corregida
+Performing Streamed Install
+Success
+CompletedProcess(args=['adb', 'shell', "cat /data/local/tmp/casa.xml | run-as ar.mateo.casa sh -c 'mkdir -p shared_prefs; cat > shared_prefs/casa.xml; ls -l shared_prefs'"], returncode=0, stdout='total 8\n-rw-rw-rw- 1 u0_a193 u0_a193 922 2026-12-26 18:52 casa.xml\n', stderr='')
+BIEN El inicio muestra todo  [['MI HOGAR', 'Buenas tardes', 'Toda la casa', '1 de 6 prendido', 'Off', 'On', 'Aspiradora TT', 'Cargando', 'Prender', 'Larga', 'Me voy', 'Apaga todo y hace limpieza larga', 'Cargadores', '1 de 2 prendido', 'Luz Enchufes', '2 equipos · apagados', 'Luz Techo', '2 equipos · apagados', 'Inicio', 'Escenas', 'Horarios']]
+BIEN El inicio no desliza  [[[603, 1711, 755, 1777]]]
+BIEN Pantalla quieta: usa menos procesador que antes  [antes [154, 129], ahora [24, 24]]
+== Aspiradora
+BIEN Prender arranca limpieza normal
+BIEN El botón pasa a Apagar
+BIEN Normal: corta sola y se queda en la base  [[[1798311239.0, 'smart'], [1798311244.4, 'goto_charge'], [1798311252.4, 'charging']]]
+BIEN Larga activa el rearranque
+BIEN Larga: corta sola y vuelve a salir  [[[1798311275.5, 'smart'], [1798311287.0, 'goto_charge'], [1798311288.0, 'standby'], [1798311293.0, 'smart']]]
+BIEN La pausa de 5 s no da un aviso falso
+BIEN Larga con 15%: se queda cargando y la próxima es normal
+BIEN Volver a la base desde Casa: se queda  [[[1798311326.1, 'smart'], [1798311356.6, 'goto_charge'], [1798311364.7, 'charging']]]
+BIEN Larga y enseguida Volver: igual se queda  [[[1798311400.6, 'goto_charge'], [1798311408.6, 'charging'], [1798311414.5, 'goto_charge'], [1798311422.5, 'charging']]]
+BIEN Si falta la escena, limpia normal
+== Toda la casa y Me voy
+BIEN Off pide confirmación
+BIEN Deshacer vuelve a como estaba  [{'c1': [], 'c2': ['switch_1'], 'l1': ['switch_1'], 'l2': [], 't1': []}]
+BIEN Off apaga todo  [{'c1': [], 'c2': [], 'l1': [], 'l2': [], 't1': []}]
+BIEN Me voy: apaga todo y limpieza larga  [('smart', {'c1': [], 'c2': [], 'l1': [], 'l2': [], 't1': []})]
+BIEN Deshacer Me voy: prende lo que estaba y queda en la base  [[[1798311548.4, 'goto_charge'], [1798311556.4, 'charging'], [1798311564.9, 'goto_charge'], [1798311572.9, 'charging']]]
+BIEN Ver solo lo prendido
+BIEN Atrás vuelve a todo
+== App cerrada
+BIEN App en segundo plano: procesador casi en cero  [0]
+BIEN App en segundo plano: 0 consultas a internet en 60 s  [[]]
+BIEN Desenchufado: nada que despierte al celu salvo los horarios  [['ELAPSED #9: Alarm{7cdce2d type 3 origWhen 1106083 whenElapsed 1106083 ar.mateo.casa}', 'RTC_WAKEUP #27: Alarm{95f2472 type 0 origWhen 1798340400000 whenElapsed 29480061 ar.mateo.casa}']]
+BIEN Sin candados de batería ni servicios andando
+BIEN Horario "Volver a la base" con la app cerrada usa la escena  [['ESCENA Volver a base']]
+BIEN Me voy desde la cortina: apaga y larga  [(True, {'c1': [], 'c2': [], 'l1': [], 'l2': [], 't1': []})]
+== Cargador
+BIEN Cargando al 97%: no corta ni usa internet  [[]]
+BIEN Al 100% corta el cargador con la app cerrada
+BIEN Rutina "Apagar Casa": solo queda el horario  [['RTC_WAKEUP #26: Alarm{65da79b type 0 origWhen 1798340400000 whenElapsed 29480060 ar.mateo.casa}']]
+== Internet lento o caído
+BIEN Con internet lento no junta pedidos  [1]
+BIEN Tuya caída: la app sigue y muestra los equipos
+== Modo oscuro y ajustes
+BIEN Ajustes tiene Ordenar el inicio
+MAL  Ordenar abre y tiembla solo ahí  [56]
+== Toques al azar
+BIEN Ningún cierre ni cuelgue  [[]]
+
+== 33 de 34 bien

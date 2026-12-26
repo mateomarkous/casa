@@ -766,7 +766,8 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                         .border(1.5.dp, if (selected) (if (on) Color.White else C.Amber) else sub, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { if (selected) CheckGlyph(if (on) C.Amber else C.OnAccent) }
-            } else {
+            } else Column(horizontalAlignment = Alignment.End) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
                 if (vac && it.dev.vacuumStartCode() != null) {
                     val d = it.dev
                     val cleaning = d.vacuumActive()
@@ -799,14 +800,51 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                         drawLine(sub, Offset(w * 0.75f, w * 0.5f), Offset(w * 0.3f, w * 0.95f), w * 0.18f, StrokeCap.Round)
                     }
                 }
+              }
+              // Limpieza larga sin entrar a la aspiradora: queda debajo de los otros dos botones, del mismo ancho.
+              if (vac && it.dev.vacuumStartCode() != null) {
+                  Spacer(Modifier.height(8.dp))
+                  LargaPill(it.dev, on)
+              }
             }
         }
         Spacer(Modifier.weight(1f))
-        Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = if (vac) 1 else 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
         Text(if (vac) it.dev.faults().firstOrNull() ?: vacCleaningText(it.dev) ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
             else if (isCharger && on) "Celu $phoneLvl% · corta al ${PhoneCharge.target}%" else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Botón "Larga" de la tarjeta de la aspiradora: arranca (o pasa a) limpieza larga. [on] = la tarjeta está encendida. */
+@Composable
+private fun LargaPill(d: Device, on: Boolean) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val fg = if (on) C.InvText else C.Text
+    Row(
+        Modifier.width(76.dp).height(30.dp)
+            .shadow(if (on) 0.dp else 4.dp, RoundedCornerShape(50), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(50)).background(if (on) C.InvIconBg else C.Card2)
+            .clickable {
+                Haptics.tick(ctx)
+                Casa.larga(d.id) { err ->
+                    android.widget.Toast.makeText(ctx, err ?: "Limpieza larga activada", android.widget.Toast.LENGTH_LONG).show()
+                }
+            },
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // flecha que da la vuelta: vuelve a salir sola
+        Canvas(Modifier.size(12.dp)) {
+            val w = size.minDimension
+            val c = if (on) fg else C.Teal
+            drawArc(c, -20f, 290f, false, Offset(w * 0.1f, w * 0.1f), androidx.compose.ui.geometry.Size(w * 0.8f, w * 0.8f),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.15f, cap = StrokeCap.Round))
+            drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.28f, -w * 0.08f), w * 0.15f, StrokeCap.Round)
+            drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.3f, w * 0.3f), w * 0.15f, StrokeCap.Round)
+        }
+        Spacer(Modifier.width(5.dp))
+        Text("Larga", color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

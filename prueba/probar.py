@@ -23,6 +23,9 @@ def tocar(t,i=0,exacto=True):
 def abrir(): sh(f'am start -n {P}/.MainActivity'); time.sleep(4)
 def frames(s=6):
     sh(f'dumpsys gfxinfo {P} reset'); time.sleep(s); m=re.search(r'Total frames rendered: (\d+)',sh(f'dumpsys gfxinfo {P}')); return int(m.group(1)) if m else -1
+def cpu(t=30):
+    f=lambda:sum(map(int,sh(f'cat /proc/$(pidof {P})/stat').split(') ')[1].split()[11:13]))
+    a=f(); time.sleep(t); return f()-a
 def esperar(f,t):
     e=time.time()+t
     while time.time()<e:
@@ -47,13 +50,13 @@ def alarmas():
     d=sh('dumpsys alarm'); i=d.find('pending alarms'); return [l.strip() for l in d[i:].split('\n') if re.search(r'(RTC|ELAPSED)(_WAKEUP)? #\d+.*'+P,l)]
 sp.run(['adb','root'],capture_output=True); time.sleep(4)
 sh('settings put global hide_error_dialogs 1; wm size 1080x2340; wm density 440; settings put system screen_off_timeout 1800000; cmd overlay enable com.android.internal.systemui.navbar.gestural; dumpsys battery unplug; dumpsys battery set level 60; cmd uimode night no'); time.sleep(45); sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS; input keyevent HOME'); time.sleep(5); sp.run(['adb','logcat','-c'])
-print('== Antes (v88), solo para comparar'); reset(); instalar('vieja.apk'); abrir(); time.sleep(12); foto('0-antes'); a=[frames(5) for _ in range(2)]; print('   cuadros en 5 s con la pantalla quieta:',a)
+print('== Antes (v88), solo para comparar'); reset(); instalar('vieja.apk'); abrir(); time.sleep(12); foto('0-antes'); time.sleep(20); a=[cpu(),cpu()]; print('   procesador en 30 s con la pantalla quieta (centésimas de segundo):',a)
 print('== Versión corregida'); reset(); instalar('nueva.apk'); abrir(); time.sleep(12)
 n=nodos(); foto('1-inicio'); t=[x for x,_ in n]
 ok('El inicio muestra todo',all(x in t for x in['Toda la casa','Off','On','Aspiradora TT','Prender','Larga','Cargadores','Luz Enchufes','Luz Techo','Me voy']),t)
 if not R[0]: print(sp.run(['adb','logcat','-d','-t','400','*:W'],capture_output=True,text=True).stdout[-6000:]); sys.exit('No cargó el inicio')
 antes=hay('Me voy'); sh('input swipe 540 1700 540 900 300'); time.sleep(1.5); ok('El inicio no desliza',antes==hay('Me voy'),antes)
-b=[frames(5) for _ in range(2)]; ok('Pantalla quieta sin redibujar de más',max(b)<60,f'antes {a}, ahora {b}')
+time.sleep(20); b=[cpu(),cpu()]; ok('Pantalla quieta: usa menos procesador que antes',sum(b)<sum(a),f'antes {a}, ahora {b}')
 print('== Aspiradora'); reset(); time.sleep(9)
 tocar('Prender'); s=esperar(lambda s:s['vac']['status']=='smart',10); time.sleep(2); ok('Prender arranca limpieza normal',s['vac']['status']=='smart' and not s['larga']); ok('El botón pasa a Apagar',hay('Apagar')); foto('2-limpiando')
 sim(tuya_base=1); time.sleep(20); s=sim(); ok('Normal: corta sola y se queda en la base',s['vac']['status']=='charging',s['hist'][-3:])
@@ -65,12 +68,12 @@ reset(); time.sleep(9); tocar('Larga'); esperar(lambda s:s['larga'],25); time.sl
 reset(); time.sleep(9); tocar('Limpieza larga'); time.sleep(2); tocar('Volver a la base'); time.sleep(42); s=sim(); ok('Larga y enseguida Volver: igual se queda',s['vac']['status']=='charging' and not s['larga'],s['hist'][-4:]); sh('input keyevent BACK'); time.sleep(2)
 reset(); sim(escenas=False); time.sleep(9); tocar('Larga'); time.sleep(6); s=sim(); ok('Si falta la escena, limpia normal',s['vac']['status']=='smart' and not s['larga'])
 print('== Toda la casa y Me voy'); reset(c2__switch_1=True,l1__switch_1=True); time.sleep(10)
-tocar('Off'); time.sleep(1); foto('5-confirmar'); s=sim(); ok('Off pide confirmación',s['on']['l1']==['switch_1']); tocar('Sí'); time.sleep(5); s=sim(); ok('Off apaga todo',not any(s['on'].values()),s['on'])
-tocar('Deshacer') ; time.sleep(6); s=sim(); ok('Deshacer vuelve a como estaba',s['on']['l1'] and s['on']['c2'] and not s['on']['l2'],s['on'])
+tocar('Off'); time.sleep(1); foto('5-confirmar'); s=sim(); ok('Off pide confirmación',s['on']['l1']==['switch_1']); tocar('Sí'); time.sleep(1); u=tocar('Deshacer'); time.sleep(7); s=sim(); ok('Deshacer vuelve a como estaba',u and s['on']['l1'] and s['on']['c2'] and not s['on']['l2'],s['on'])
+tocar('Off'); time.sleep(1); tocar('Sí'); time.sleep(5); s=sim(); ok('Off apaga todo',not any(s['on'].values()),s['on'])
 reset(c2__switch_1=True,l1__switch_1=True); time.sleep(10); tocar('Me voy'); time.sleep(1); foto('6-me-voy'); tocar('Me voy',-1); s=esperar(lambda s:s['larga'],30); ok('Me voy: apaga todo y limpieza larga',s['larga'] and s['vac']['status']=='smart' and not any(s['on'].values()),(s['vac']['status'],s['on']))
 reset(l1__switch_1=True); time.sleep(10); tocar('Me voy'); time.sleep(1); tocar('Me voy',-1); time.sleep(1); tocar('Deshacer'); time.sleep(45); s=sim(); ok('Deshacer Me voy: prende lo que estaba y queda en la base',s['on']['l1'] and s['vac']['status']=='charging' and not s['larga'],s['hist'][-4:])
 tocar('prendido',0,False); time.sleep(1.5); foto('7-solo-prendido'); ok('Ver solo lo prendido',hay('ver todo')); sh('input keyevent BACK'); time.sleep(1.5); ok('Atrás vuelve a todo',hay('Luz Techo'))
-print('== App cerrada'); reset(); time.sleep(3); sh('input keyevent HOME'); time.sleep(12); sim(limpiar=1); time.sleep(60); s=sim(); ok('App en segundo plano: 0 consultas a internet en 60 s',not s['log'],s['log'][:4])
+print('== App cerrada'); reset();  time.sleep(3); sh('input keyevent HOME'); time.sleep(12); sim(limpiar=1); z=cpu(60); s=sim(); ok('App en segundo plano: procesador casi en cero',z<=5,z); ok('App en segundo plano: 0 consultas a internet en 60 s',not s['log'],s['log'][:4])
 al=alarmas(); ok('Desenchufado: nada que despierte al celu salvo los horarios',sum('WAKEUP' in x for x in al)<=1,al)
 ok('Sin candados de batería ni servicios andando',P not in sh('dumpsys power | grep -i "wake_lock"') and 'ServiceRecord' not in sh(f'dumpsys activity services {P}'))
 sh(f'am broadcast -n {P}/.AlarmReceiver --el id 123'); time.sleep(16); s=sim(); ok('Horario "Volver a la base" con la app cerrada usa la escena','ESCENA Volver a base' in s['log'],[x for x in s['log'] if 'ESCENA' in x])

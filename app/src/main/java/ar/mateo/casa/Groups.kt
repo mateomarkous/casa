@@ -16,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -464,11 +465,12 @@ fun HomeDevices(onSettings: () -> Unit) {
             if (editing) EditHeader { askNew = true }
             else Greeting(all, loading, onlyOn, { onlyOn = !onlyOn }, onSettings)
             ErrorBanner()
-            if (!editing) GroupHero("Toda la casa", all, confirm = true)
+            if (!editing) GroupHero("Toda la casa", all, confirm = true, compact = true)
             if (onlyOn && !editing) {
                 val on = all.filter { it.on }
                 if (on.isEmpty()) Text("No hay nada prendido.", color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp))
-                on.chunked(2).forEach { pair ->
+                on.filter { it.kind == Kind.VACUUM }.forEach { v -> VacuumCard(v, false) { sheet = v.key } }
+                on.filter { it.kind != Kind.VACUUM }.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth().height(150.dp + 14.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         pair.forEach { DeviceTile(it, false, false, false, Modifier.weight(1f)) { tapItem(it, ctx) } }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -482,8 +484,11 @@ fun HomeDevices(onSettings: () -> Unit) {
                         color = C.Sub, fontSize = 15.sp, modifier = Modifier.padding(6.dp, 20.dp),
                     )
                 }
+                // La aspiradora va fija arriba, a todo el ancho; el resto se ordena en la grilla
+                val (vacKeys, gridKeys) = rootKeys.partition { byKey[it]?.kind == Kind.VACUUM }
+                vacKeys.forEach { k -> byKey[k]?.let { v -> key(k) { VacuumCard(v, editing) { sheet = k } } } }
                 ReorderGrid(
-                    keys = rootKeys,
+                    keys = gridKeys,
                     editing = editing,
                     onStartEdit = { HomeUi.editing = true },
                     onMove = { a, b -> Layout.moveRoot(a, b) },
@@ -662,13 +667,33 @@ private fun FolderGlyph(color: Color) = Canvas(Modifier.size(18.dp)) {
 
 /** Tarjeta con prender/apagar todo (casa entera o carpeta). */
 @Composable
-fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
+fun GroupHero(title: String, items: List<Item>, confirm: Boolean, compact: Boolean = false) {
     // Sin cartel (carpetas): prende o apaga al toque y ofrece Deshacer.
     fun direct(on: Boolean) = Undo.setAll(items.filter { it.switchable }, on, if (on) "Prendí $title" else "Apagué $title")
     val sw = items.filter { it.switchable }
     val onN = sw.count { it.on }
     var ask by remember { mutableStateOf<Boolean?>(null) }
-    Column(
+    val resumen = if (sw.isEmpty()) "${items.size} equipo${if (items.size != 1) "s" else ""}"
+        else if (onN == 0) "Todo apagado" else "$onN de ${sw.size} prendido${if (onN > 1) "s" else ""}"
+    if (compact) Row(
+        // Un solo renglón, para que el inicio entre en una pantalla
+        Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp).height(72.dp)
+            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(C.CardTop, C.Card)))
+            .padding(start = 18.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(resumen, color = C.Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (sw.isNotEmpty()) {
+            SmallButton("Apagar", false) { if (confirm) ask = false else direct(false) }
+            Spacer(Modifier.width(8.dp))
+            SmallButton("Prender", true) { if (confirm) ask = true else direct(true) }
+        }
+    } else Column(
         Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 18.dp)
             .shadow(18.dp, RoundedCornerShape(28.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
             .clip(RoundedCornerShape(28.dp))
@@ -676,11 +701,7 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
             .padding(20.dp),
     ) {
         Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            if (sw.isEmpty()) "${items.size} equipo${if (items.size != 1) "s" else ""}"
-            else if (onN == 0) "Todo apagado" else "$onN de ${sw.size} prendido${if (onN > 1) "s" else ""}",
-            color = C.Sub, fontSize = 14.sp,
-        )
+        Text(resumen, color = C.Sub, fontSize = 14.sp)
         if (sw.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             val p by animateFloatAsState(onN.toFloat() / sw.size, label = "heroP")
@@ -705,6 +726,13 @@ fun GroupHero(title: String, items: List<Item>, confirm: Boolean) {
         )
     }
 }
+
+@Composable
+private fun SmallButton(text: String, light: Boolean, onClick: () -> Unit) = Box(
+    Modifier.height(42.dp).shadow(if (light) 8.dp else 0.dp, RoundedCornerShape(14.dp), ambientColor = C.Shadow, spotColor = C.Shadow)
+        .clip(RoundedCornerShape(14.dp)).background(if (light) C.Amber else C.Card2).clickable(onClick = onClick).padding(horizontal = 13.dp),
+    contentAlignment = Alignment.Center,
+) { Text(text, color = if (light) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
 
 @Composable
 private fun HeroButton(text: String, light: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -766,8 +794,7 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                         .border(1.5.dp, if (selected) (if (on) Color.White else C.Amber) else sub, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { if (selected) CheckGlyph(if (on) C.Amber else C.OnAccent) }
-            } else Column(horizontalAlignment = Alignment.End) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
+            } else {
                 if (vac && it.dev.vacuumStartCode() != null) {
                     val d = it.dev
                     val cleaning = d.vacuumActive()
@@ -800,53 +827,108 @@ fun DeviceTile(it: Item, editing: Boolean, selected: Boolean, highlight: Boolean
                         drawLine(sub, Offset(w * 0.75f, w * 0.5f), Offset(w * 0.3f, w * 0.95f), w * 0.18f, StrokeCap.Round)
                     }
                 }
-              }
-              // Limpieza larga sin entrar a la aspiradora: queda debajo de los otros dos botones, del mismo ancho.
-              if (vac && it.dev.vacuumStartCode() != null) {
-                  Spacer(Modifier.height(8.dp))
-                  LargaPill(it.dev, on)
-              }
             }
         }
         Spacer(Modifier.weight(1f))
-        Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = if (vac) 1 else 2, overflow = TextOverflow.Ellipsis,
+        Text(it.label, color = txt, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             lineHeight = 19.sp)
-        Text(if (vac) it.dev.faults().firstOrNull() ?: vacCleaningText(it.dev) ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
+        Text(if (vac) vacStatus(it)
             else if (isCharger && on) "Celu $phoneLvl% · corta al ${PhoneCharge.target}%" else it.status(),
             color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** Botón "Larga" de la tarjeta de la aspiradora: arranca (o pasa a) limpieza larga. [on] = la tarjeta está encendida. */
+/**
+ * Aspiradora en el inicio: a todo el ancho y siempre arriba de la grilla.
+ * Prender = limpieza normal en Auto; mientras se mueve dice Apagar (la frena donde está). Larga = limpieza larga.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LargaPill(d: Device, on: Boolean) {
+fun VacuumCard(it: Item, editing: Boolean, onLongPress: () -> Unit) {
+    val d = it.dev
+    val on = it.on
+    val active = d.vacuumActive()
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val fg = if (on) C.InvText else C.Text
-    Row(
-        Modifier.width(76.dp).height(30.dp)
-            .shadow(if (on) 0.dp else 4.dp, RoundedCornerShape(50), ambientColor = C.Shadow, spotColor = C.Shadow)
-            .clip(RoundedCornerShape(50)).background(if (on) C.InvIconBg else C.Card2)
-            .clickable {
-                Haptics.tick(ctx)
-                Casa.larga(d.id) { err ->
-                    android.widget.Toast.makeText(ctx, err ?: "Limpieza larga activada", android.widget.Toast.LENGTH_LONG).show()
-                }
-            },
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    val tint = Looks.tint(it.key, it.kind)
+    val top by animateColorAsState(if (on) tint.top else C.CardTop, label = "v1")
+    val bottom by animateColorAsState(if (on) tint.bottom else C.Card, label = "v2")
+    val sub = if (on) C.InvSub else C.Sub
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp)
+            .shadow(if (on) 20.dp else 10.dp, tileShape(), ambientColor = C.Shadow, spotColor = C.Shadow)
+            .clip(tileShape())
+            .background(Brush.verticalGradient(listOf(top, bottom)))
+            .combinedClickable(enabled = !editing, onLongClick = { Haptics.heavy(ctx); onLongPress() }) { Haptics.tick(ctx); Nav.go(Screen.DeviceDetail(d.id)) }
+            .padding(16.dp),
     ) {
-        // flecha que da la vuelta: vuelve a salir sola
-        Canvas(Modifier.size(12.dp)) {
-            val w = size.minDimension
-            val c = if (on) fg else C.Teal
-            drawArc(c, -20f, 290f, false, Offset(w * 0.1f, w * 0.1f), androidx.compose.ui.geometry.Size(w * 0.8f, w * 0.8f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.15f, cap = StrokeCap.Round))
-            drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.28f, -w * 0.08f), w * 0.15f, StrokeCap.Round)
-            drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.3f, w * 0.3f), w * 0.15f, StrokeCap.Round)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val bat = d.battery()
+            Ring((bat ?: 0) / 100f, 44.dp, if (on) Color.White else if (bat != null && bat < 20) C.Red else C.Teal,
+                track = if (on) Color(0x33FFFFFF) else C.Card2, stroke = 3.dp) {
+                Canvas(Modifier.size(20.dp)) { drawIcon(Looks.iconFor(it), if (on) C.InvIcon else C.Sub) }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(it.label, color = if (on) C.InvText else C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(vacStatus(it), color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(32.dp).clip(CircleShape).background(sub.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(10.dp)) {
+                    val w = size.minDimension
+                    drawLine(sub, Offset(w * 0.3f, w * 0.05f), Offset(w * 0.75f, w * 0.5f), w * 0.18f, StrokeCap.Round)
+                    drawLine(sub, Offset(w * 0.75f, w * 0.5f), Offset(w * 0.3f, w * 0.95f), w * 0.18f, StrokeCap.Round)
+                }
+            }
         }
-        Spacer(Modifier.width(5.dp))
-        Text("Larga", color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (d.vacuumStartCode() != null) {
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val fg = if (on) tint.bottom else if (active) C.OnAccent else C.Text
+                VacButton(if (active) "Apagar" else "Prender", if (on) Color.White else if (active) tint.solid else C.Card2, fg,
+                    !editing, Modifier.weight(1f), onClick = {
+                        Haptics.tick(ctx)
+                        if (active) Casa.send(d.id, *d.vacuumStopCmds().toTypedArray())
+                        else Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { m -> m == "smart" || m == "auto" })
+                    }) { PowerGlyph(Modifier.size(15.dp), fg) }
+                val fg2 = if (on) C.InvText else C.Text
+                VacButton("Larga", if (on) C.InvIconBg else C.Card2, fg2, !editing, Modifier.weight(1f), onClick = {
+                    Haptics.tick(ctx)
+                    Casa.larga(d.id) { err ->
+                        android.widget.Toast.makeText(ctx, err ?: "Limpieza larga activada", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) { LoopGlyph(if (on) fg2 else C.Teal) }
+            }
+        }
     }
 }
+
+@Composable
+private fun VacButton(text: String, bg: Color, fg: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, glyph: @Composable () -> Unit) {
+    Row(
+        modifier.height(44.dp).clip(RoundedCornerShape(16.dp)).background(bg).clickable(enabled = enabled, onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        glyph()
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Flecha que da la vuelta: vuelve a salir sola. */
+@Composable
+private fun LoopGlyph(c: Color) = Canvas(Modifier.size(14.dp)) {
+    val w = size.minDimension
+    drawArc(c, -20f, 290f, false, Offset(w * 0.1f, w * 0.1f), androidx.compose.ui.geometry.Size(w * 0.8f, w * 0.8f),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.13f, cap = StrokeCap.Round))
+    drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.3f, -w * 0.08f), w * 0.13f, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.5f, w * 0.1f), Offset(w * 0.32f, w * 0.3f), w * 0.13f, StrokeCap.Round)
+}
+
+/** Línea de estado de la aspiradora: error, limpieza en curso o estado. */
+private fun vacStatus(it: Item): String =
+    it.dev.faults().firstOrNull() ?: vacCleaningText(it.dev) ?: it.dev.str("status")?.let { s -> label(s) } ?: it.status()
 
 /** Mientras limpia: "12 min · 3,3 m²" (lo que lleva la limpieza en curso). */
 private fun vacCleaningText(d: Device): String? {

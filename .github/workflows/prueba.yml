@@ -1,0 +1,37 @@
+name: Prueba en celu simulado
+on: {push: {branches: [prueba-celu]}}
+permissions: {contents: write}
+jobs:
+  prueba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "9.2.1"}
+      - run: |
+          curl -sSfL -o /tmp/h.zip https://storage.googleapis.com/home_sdk_android/home.android.sdk_1_12_0.zip
+          mkdir -p /tmp/h ~/.m2/repository && unzip -q /tmp/h.zip -d /tmp/h
+          cp -r "$(find /tmp/h -maxdepth 5 -type d -name com | head -1)" ~/.m2/repository/
+          gradle :app:assembleDebug --no-daemon -q && cp app/build/outputs/apk/debug/app-debug.apk nueva.apk
+          git checkout -q origin/main -- app/src/main
+          gradle :app:assembleDebug --no-daemon -q && cp app/build/outputs/apk/debug/app-debug.apk vieja.apk
+          pip install --break-system-packages -q cryptography || pip install -q cryptography
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: false
+          script: bash prueba/correr.sh
+      - if: always()
+        run: |
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git checkout -q --orphan fotos-prueba && git reset -q && git add -f fotos salida.txt; git commit -qm "Fotos [skip ci]"; git push -qf origin fotos-prueba

@@ -30,14 +30,17 @@ object Watcher {
         get() = Store.getString("av_long_h")?.toIntOrNull() ?: 5
         set(v) = Store.putString("av_long_h", v.toString())
 
-    /** Revisa cada 15 minutos aunque la app esté cerrada. */
+    /**
+     * Revisión de respaldo del cargador, cada 15 minutos. No despierta al celu (ELAPSED_REALTIME, sin WAKEUP): si está
+     * dormido, espera a que se despierte por otra cosa. Mientras carga, el corte usa sus propias alarmas exactas.
+     */
     fun arm(ctx: Context) {
         // "Apagar Casa" (rutina): no se programa nada hasta que la rutina "Celu enchufado" la despierte.
         if (PhoneCharge.sleeping) return
         val am = ctx.getSystemService(AlarmManager::class.java)
         val pi = PendingIntent.getBroadcast(ctx, 7001, Intent(ctx, WatchReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 15 * 60_000L,
+        am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 15 * 60_000L,
             AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi)
         PhoneCharge.armJob(ctx)
     }
@@ -49,6 +52,9 @@ object Watcher {
         ctx.getSystemService(AlarmManager::class.java).cancel(pi)
     }
 
+    /** Desde cuándo se la ve quieta afuera de la base. */
+    private val quieta = mutableMapOf<String, Long>()
+
     @Synchronized
     fun check(ctx: Context, devices: List<Device>) {
         Store.init(ctx)
@@ -58,6 +64,13 @@ object Watcher {
             if (d.kind() == Kind.VACUUM) {
                 val st = d.str("status") ?: continue
                 val prev = Store.getString("av_st_${d.id}")
+                // En limpieza larga Tuya la frena 5 segundos y la vuelve a prender. Esa pausa no es "se detuvo":
+                // si venía limpiando, espero a verla quieta 20 segundos antes de avisar, anotarla o mandarla a la base.
+                if (st in setOf("standby", "sleep") && prev in CLEANING) {
+                    val t0 = quieta[d.id] ?: now.also { quieta[d.id] = it }
+                    if (now - t0 < 20_000L) continue
+                }
+                quieta.remove(d.id)
                 if (prev != null && prev in CLEANING && st in DONE)
                     VacHistory.add(d.id, d.num("clean_area") ?: 0L, d.num("clean_time") ?: 0L)
                 // Quedó afuera con poca batería: la mando a cargar

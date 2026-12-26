@@ -441,7 +441,7 @@ object Widgets {
             if (nl != l) { save(ctx, k, nl); changed = true }
         }
         Store.putString("w_ts", System.currentTimeMillis().toString())
-        if (changed) refreshAll(ctx) else refreshTiles(ctx)
+        if (changed) refreshAll(ctx)
     }
 
     // ---- lo que se tocó y espera confirmación de la nube (máx. 20 s) ----

@@ -154,11 +154,15 @@ object Casa {
 
     private fun ui(block: () -> Unit) = android.os.Handler(android.os.Looper.getMainLooper()).post(block)
 
+    private val pidiendo = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun refresh(full: Boolean = false, done: (() -> Unit)? = null) {
         if (apis.isEmpty()) { done?.invoke(); return }
         if (full) loading.value = true
         val wantScenes = full || scenes.isEmpty()
-        io.execute {
+        // Con internet lento, no junto pedidos: si el de recién sigue en curso, este (automático) se saltea.
+        if (!pidiendo.compareAndSet(false, true) && !full && done == null) return
+        io.execute { try {
             val hs = mutableListOf<Home>()
             val list = mutableListOf<Device>()
             val sc = mutableListOf<Scene>()
@@ -212,7 +216,7 @@ object Casa {
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
                 if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) expireMain()
             }
-        }
+        } finally { pidiendo.set(false) } }
     }
 
     private fun Exception.msg() = message ?: ""

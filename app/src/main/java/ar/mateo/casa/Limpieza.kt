@@ -89,7 +89,7 @@ object Limpieza {
     private val ESCENA_LARGA = setOf("iniciar limpieza larga", "arrancar limpieza larga")
 
     /** Tiempo que puede tardar la escena en activar la automatización, contado desde que se pidió (con margen). */
-    const val LARGA_MS = 17_000L
+    const val LARGA_MS = 20_000L
 
     /** Cuándo se pidió la última limpieza larga (0 = ninguna, o después se pidió otra cosa). */
     @Volatile var largaPedida = 0L

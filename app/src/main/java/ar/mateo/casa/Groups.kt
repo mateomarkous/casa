@@ -358,8 +358,9 @@ fun ReorderGrid(
         var moved by remember { mutableStateOf(0f) }
         fun slot(i: Int) = Offset((i % 2) * (wPx + gPx), (i / 2) * (hPx + gPx))
         val rows = (keys.size + (if (tail != null) 1 else 0) + 1) / 2
-        val wiggle = rememberInfiniteTransition(label = "w")
-            .animateFloat(-1f, 1f, infiniteRepeatable(tween(150), RepeatMode.Reverse), label = "wa")
+        // El temblor solo existe mientras se ordena: si no, la pantalla se redibujaría todo el tiempo y gastaría batería.
+        val wiggle = if (editing) rememberInfiniteTransition(label = "w")
+            .animateFloat(-1f, 1f, infiniteRepeatable(tween(150), RepeatMode.Reverse), label = "wa") else null
 
         Box(Modifier.fillMaxWidth().height(if (rows == 0) 0.dp else tileH * rows + gap * (rows - 1))) {
             if (tail != null) {
@@ -382,7 +383,7 @@ fun ReorderGrid(
                             .graphicsLayer {
                                 val s = if (isDrag) 1.06f else if (mergeKey == k) 0.92f else 1f
                                 scaleX = s; scaleY = s
-                                rotationZ = if (editing && !isDrag) wiggle.value * (if (i % 2 == 0) 1f else -1f) else 0f
+                                rotationZ = if (wiggle != null && !isDrag) wiggle.value * (if (i % 2 == 0) 1f else -1f) else 0f
                             }
                             .pointerInput(k) {
                                 detectDragGesturesAfterLongPress(

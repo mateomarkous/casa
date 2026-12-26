@@ -46,12 +46,12 @@ def instalar(apk):
 def alarmas():
     d=sh('dumpsys alarm'); i=d.find('pending alarms'); return [l.strip() for l in d[i:].split('\n') if re.search(r'(RTC|ELAPSED)(_WAKEUP)? #\d+.*'+P,l)]
 sp.run(['adb','root'],capture_output=True); time.sleep(4)
-sh('wm size 1080x2340; wm density 440; settings put system screen_off_timeout 1800000; cmd overlay enable com.android.internal.systemui.navbar.gestural; dumpsys battery unplug; dumpsys battery set level 60; cmd uimode night no'); sp.run(['adb','logcat','-c'])
-print('== Antes (v88), solo para comparar'); reset(); instalar('vieja.apk'); abrir(); time.sleep(3); a=[frames(5) for _ in range(2)]; print('   cuadros en 5 s con la pantalla quieta:',a)
-print('== Versión corregida'); reset(); instalar('nueva.apk'); abrir(); time.sleep(3)
+sh('settings put global hide_error_dialogs 1; wm size 1080x2340; wm density 440; settings put system screen_off_timeout 1800000; cmd overlay enable com.android.internal.systemui.navbar.gestural; dumpsys battery unplug; dumpsys battery set level 60; cmd uimode night no'); time.sleep(45); sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS; input keyevent HOME'); time.sleep(5); sp.run(['adb','logcat','-c'])
+print('== Antes (v88), solo para comparar'); reset(); instalar('vieja.apk'); abrir(); time.sleep(12); foto('0-antes'); a=[frames(5) for _ in range(2)]; print('   cuadros en 5 s con la pantalla quieta:',a)
+print('== Versión corregida'); reset(); instalar('nueva.apk'); abrir(); time.sleep(12)
 n=nodos(); foto('1-inicio'); t=[x for x,_ in n]
 ok('El inicio muestra todo',all(x in t for x in['Toda la casa','Off','On','Aspiradora TT','Prender','Larga','Cargadores','Luz Enchufes','Luz Techo','Me voy']),t)
-if not R[0]: sys.exit('No cargó el inicio')
+if not R[0]: print(sp.run(['adb','logcat','-d','-t','400','*:W'],capture_output=True,text=True).stdout[-6000:]); sys.exit('No cargó el inicio')
 antes=hay('Me voy'); sh('input swipe 540 1700 540 900 300'); time.sleep(1.5); ok('El inicio no desliza',antes==hay('Me voy'),antes)
 b=[frames(5) for _ in range(2)]; ok('Pantalla quieta sin redibujar de más',max(b)<60,f'antes {a}, ahora {b}')
 print('== Aspiradora'); reset(); time.sleep(9)

@@ -348,7 +348,7 @@ private fun VacuumPanel(d: Device) {
     }
     // Sigue limpiando hasta quedarse sin batería: si corta sola, Tuya la vuelve a arrancar
     if (start != null) {
-        val ctx = LocalContext.current
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         BigButton("Limpieza larga", Modifier.fillMaxWidth().padding(top = 12.dp), accent = C.Teal, filled = false) {
             Casa.larga(d.id) { err ->
                 android.widget.Toast.makeText(ctx, err ?: "Limpieza larga activada", android.widget.Toast.LENGTH_LONG).show()

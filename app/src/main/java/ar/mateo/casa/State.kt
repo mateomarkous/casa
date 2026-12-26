@@ -255,9 +255,7 @@ object Casa {
         if (!docking.add(deviceId)) return // ya la estoy mandando (doble toque)
         busy[deviceId] = true
         io.execute {
-            try {
-                Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd)); ui { error.value = null }
-            }
+            try { Limpieza.aLaBase(a, deviceId, d.homeId, listOf(cmd)); ui { error.value = null } }
             catch (e: Exception) { ui { error.value = "No se pudo: " + friendly(e) } }
             finally {
                 // la escena espera 2 segundos antes de mandarla: miro el estado un poco después

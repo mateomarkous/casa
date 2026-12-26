@@ -17,7 +17,7 @@ def hay(t): return [b for a,b in nodos() if t in a]
 def tocar(t,i=0,exacto=True):
     for _ in range(3):
         l=[b for a,b in nodos() if (a==t if exacto else t in a)]
-        if len(l)>i or (l and i<0): b=l[i]; sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); return True
+        if l and len(l)>i>=-len(l): b=l[i]; sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); return True
         time.sleep(1)
     print('   no encontré',t,[a for a,_ in nodos()]); return False
 def abrir(): sh(f'am start -n {P}/.MainActivity'); time.sleep(4)
@@ -38,11 +38,11 @@ def prefs(extra=''):
     v=dict(userCode='x',endpoint='http://10.0.2.2:8099',terminal='t',access='acc',refresh='refresh-prueba',uid='u',layout2=json.dumps(lay),schedules=json.dumps(sch))
     from xml.sax.saxutils import escape
     x="<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"+''.join(f'<string name="{k}">{escape(w)}</string>\n' for k,w in v.items())+f'<long name="expire" value="{int(time.time()*1000)+10**10}" />\n</map>\n'
-    open('/tmp/casa.xml','w').write(x); sh(f'am force-stop {P}'); sp.run(['adb','push','/tmp/casa.xml',f'/data/data/{P}/shared_prefs/casa.xml'],capture_output=True)
-    u=sh(f'stat -c %U /data/data/{P}').strip(); sh(f'chown -R {u}:{u} /data/data/{P}/shared_prefs; chmod 660 /data/data/{P}/shared_prefs/casa.xml; restorecon -R /data/data/{P}')
+    open('/tmp/casa.xml','w').write(x); sh(f'am force-stop {P}'); sp.run(['adb','push','/tmp/casa.xml','/data/local/tmp/casa.xml'],capture_output=True); sh('chmod 644 /data/local/tmp/casa.xml')
+    print(sp.run(['adb','shell',f"cat /data/local/tmp/casa.xml | run-as {P} sh -c 'mkdir -p shared_prefs; cat > shared_prefs/casa.xml; ls -l shared_prefs'"],capture_output=True,text=True))
 def instalar(apk):
     sp.run(['adb','uninstall',P],capture_output=True); print(sp.run(['adb','install','-g',apk],capture_output=True,text=True).stdout.strip())
-    sh(f'mkdir -p /data/data/{P}/shared_prefs'); sh(f'appops set {P} SCHEDULE_EXACT_ALARM allow'); prefs()
+    sh(f'appops set {P} SCHEDULE_EXACT_ALARM allow'); prefs()
 def alarmas():
     d=sh('dumpsys alarm'); i=d.find('pending alarms'); return [l.strip() for l in d[i:].split('\n') if re.search(r'(RTC|ELAPSED)(_WAKEUP)? #\d+.*'+P,l)]
 sp.run(['adb','root'],capture_output=True); time.sleep(4)
@@ -51,6 +51,7 @@ print('== Antes (v88), solo para comparar'); reset(); instalar('vieja.apk'); abr
 print('== Versión corregida'); reset(); instalar('nueva.apk'); abrir(); time.sleep(3)
 n=nodos(); foto('1-inicio'); t=[x for x,_ in n]
 ok('El inicio muestra todo',all(x in t for x in['Toda la casa','Off','On','Aspiradora TT','Prender','Larga','Cargadores','Luz Enchufes','Luz Techo','Me voy']),t)
+if not R[0]: sys.exit('No cargó el inicio')
 antes=hay('Me voy'); sh('input swipe 540 1700 540 900 300'); time.sleep(1.5); ok('El inicio no desliza',antes==hay('Me voy'),antes)
 b=[frames(5) for _ in range(2)]; ok('Pantalla quieta sin redibujar de más',max(b)<60,f'antes {a}, ahora {b}')
 print('== Aspiradora'); reset(); time.sleep(9)

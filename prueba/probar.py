@@ -52,14 +52,17 @@ sp.run(['adb','root'],capture_output=True); time.sleep(4)
 sh('settings put global hide_error_dialogs 1; wm size 1080x2340; wm density 440; settings put system screen_off_timeout 1800000; cmd overlay enable com.android.internal.systemui.navbar.gestural; dumpsys battery unplug; dumpsys battery set level 60; cmd uimode night no'); time.sleep(45); sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS; input keyevent HOME'); time.sleep(5); sp.run(['adb','logcat','-c'])
 
 def suc(): return sim()['vac']['suction']
-def suave(**k): reset(vac__suction='gentle',**k); time.sleep(9)
+def suave(**k):
+    reset(vac__suction='gentle')
+    if k: sim(**k)
+    time.sleep(9)
 def fuerte(n,t=15,larga=False):
     s=esperar(lambda s:s['vac']['suction']=='fresh' and s['vac']['status']=='smart' and (s['larga'] or not larga),t)
     ok(n,s['vac']['suction']=='fresh' and s['vac']['status']=='smart' and s['larga']==larga,(s['vac']['suction'],s['vac']['status'],s['larga'],[x for x in s['log'] if 'suction' in x]))
 reset(vac__suction='gentle'); instalar('nueva.apk'); abrir(); time.sleep(12)
 ok('Abrir la app no cambia la potencia',suc()=='gentle')
 suave(); tocar('Prender'); fuerte('Prender: arranca y queda en Max')
-time.sleep(6); tocar('Aspiradora TT'); time.sleep(2); ok('La pantalla muestra Potencia',hay('Potencia de succión')); tocar('Suave'); time.sleep(8); ok('Si la bajás a mano mientras limpia, se respeta',suc()=='gentle',suc()); sh('input keyevent BACK'); time.sleep(2)
+time.sleep(6); tocar('Aspiradora TT'); time.sleep(2); sh('input swipe 540 1900 540 500 400'); time.sleep(2); ok('La pantalla muestra Potencia',hay('Potencia de succión')); tocar('Suave'); time.sleep(8); ok('Si la bajás a mano mientras limpia, se respeta',suc()=='gentle',suc()); sh('input keyevent BACK'); time.sleep(2)
 suave(); tocar('Larga'); fuerte('Larga: queda en Max y con rearranque',30,True)
 sim(vac__suction='fresh',tuya_base=1); time.sleep(16); s=sim(); ok('Larga: el rearranque sigue andando',s['vac']['status']=='smart' and s['vac']['suction']=='fresh',s['hist'][-4:])
 suave(); tocar('Prender'); time.sleep(5); sim(vac__suction='gentle'); time.sleep(9); tocar('Larga'); fuerte('Larga con la aspiradora ya limpiando: Max',30,True)

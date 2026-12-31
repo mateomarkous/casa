@@ -230,6 +230,14 @@ object Schedules {
                 Casa.main { if (::app.isInitialized) { list.clear(); list.addAll(upd) } }
             } else arm(ctx, s)
             notify(ctx, s, err)
+            // Si el horario hizo arrancar la aspiradora, succión al máximo
+            if (err == null && !s.deviceId.startsWith(GHome.PREFIX)) try {
+                val d = DeviceCache.read().firstOrNull { it.id == s.deviceId }
+                if (d != null && d.kind() == Kind.VACUUM && Limpieza.esArranque(d, s.commands)) {
+                    Thread.sleep(Limpieza.POTENCIA_MS)
+                    Limpieza.potenciaMaxBg(ctx, d)
+                }
+            } catch (_: Exception) {}
             done()
         }
     }

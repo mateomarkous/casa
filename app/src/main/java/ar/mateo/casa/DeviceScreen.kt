@@ -680,6 +680,17 @@ private fun jobOf(value: String): Job? {
 private fun Device.waterOn() = functions["cistern"]?.range?.filterNot { isOff(it) } ?: emptyList()
 private fun Device.suctionOn() = functions["suction"]?.range?.filterNot { isOff(it) } ?: emptyList()
 
+/** Potencias a mandar, en orden, para que quede al máximo. Vacío si solo trapea o no tiene succión regulable. */
+fun Device.maxSuctionSteps(): List<String> {
+    val suc = suctionOn()
+    if (suc.isEmpty() || currentJob() == Job.MOP || isOff(str("suction"))) return emptyList()
+    if ("max" in suc) return listOf("max")
+    val top = if ("strong" in suc) "strong" else suc.last()
+    val max = Store.getString("sucmax:$id")?.takeIf { it.isNotBlank() } ?: if ("strong" in suc) "fresh" else null
+    // si ya está en Máx no paso por Fuerte
+    return if (max == null) listOf(top) else if (str("suction") == max) listOf(max) else listOf(top, max)
+}
+
 fun Device.jobs(): List<Job> {
     jobCode()?.let { c -> return functions[c]!!.range.mapNotNull { jobOf(it) }.distinct().sortedBy { it.ordinal } }
     val cis = functions["cistern"]?.range ?: return emptyList()

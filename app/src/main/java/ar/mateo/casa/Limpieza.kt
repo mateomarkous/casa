@@ -33,7 +33,11 @@ object Limpieza {
         if (trabada(d)) {
             Casa.send(d.id, d.vacuumStartCode()!! to false)
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Casa.send(d.id, *cmds.toTypedArray()) }, PAUSA_MS)
-        } else Casa.send(d.id, *cmds.toTypedArray())
+            Casa.potencia(d.id, PAUSA_MS + POTENCIA_MS)
+        } else {
+            Casa.send(d.id, *cmds.toTypedArray())
+            Casa.potencia(d.id, POTENCIA_MS)
+        }
     }
 
     /** Sin la app abierta (widget, cortina, atajo). [d] tiene que tener el estado recién pedido. Corre en un hilo aparte. */
@@ -42,7 +46,38 @@ object Limpieza {
             Bg.send(ctx, d.id, listOf(d.vacuumStartCode()!! to false))
             Thread.sleep(PAUSA_MS)
         }
-        return Bg.send(ctx, d.id, cmds)
+        if (!Bg.send(ctx, d.id, cmds)) return false
+        // En otro hilo, para no demorar el aviso ni el widget
+        kotlin.concurrent.thread { Thread.sleep(POTENCIA_MS); potenciaMaxBg(ctx, d) }
+        return true
+    }
+
+    // ---------- Succión siempre al máximo ----------
+    // Mateo la quiere siempre en Máx. La aspiradora arranca con la última potencia que tuvo, así que en cada
+    // arranque se la mando aparte y unos segundos después: si Tuya la rechazara, la limpieza arranca igual.
+    const val POTENCIA_MS = 3_000L
+
+    /** Pone la succión al máximo, salvo que esté solo trapeando. Nunca tira error. Llamar desde un hilo aparte. */
+    fun potenciaMax(a: TuyaApi, d: Device): Boolean {
+        val now = try { a.devicesById(listOf(d.id)) { d.homeId }.firstOrNull()?.let { d.copy(status = it.status) } }
+            catch (_: Exception) { null } ?: d
+        var ok = false
+        // "Máx" no figura en la nube: primero va el más alto que sí figura (Fuerte), por si Máx no entra.
+        now.maxSuctionSteps().forEach { v ->
+            try { a.send(d.id, listOf("suction" to v)); ok = true } catch (_: Exception) {}
+        }
+        return ok
+    }
+
+    /** Sin pantalla: prueba cada cuenta hasta que una la acepte. */
+    fun potenciaMaxBg(ctx: Context, d: Device) {
+        try { for (a in Casa.allApis(ctx)) if (potenciaMax(a, d)) return } catch (_: Exception) {}
+    }
+
+    /** La orden hace arrancar la aspiradora. */
+    fun esArranque(d: Device, cmds: List<Pair<String, Any?>>): Boolean {
+        val start = d.vacuumStartCode() ?: return false
+        return cmds.any { (c, v) -> c == start && TuyaApi.toJson(v).toString() == "true" }
     }
 
     // ---------- Volver a la base ----------

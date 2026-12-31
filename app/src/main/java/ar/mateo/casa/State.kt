@@ -249,6 +249,17 @@ object Casa {
         }
     }
 
+    /** Succión al máximo después de arrancar (ver Limpieza.potenciaMax). */
+    fun potencia(deviceId: String, espera: Long) {
+        if (isGoogle(deviceId)) return
+        kotlin.concurrent.thread {
+            Thread.sleep(espera)
+            val d = devices[deviceId] ?: return@thread
+            val a = apis[d.account] ?: return@thread
+            if (Limpieza.potenciaMax(a, d)) { Thread.sleep(1500); refreshOne(deviceId) }
+        }
+    }
+
     private val docking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** Manda la aspiradora a la base y que se quede (ver Limpieza.aLaBase). */
@@ -286,6 +297,7 @@ object Casa {
         val a = apis[d.account] ?: return
         val trabada = Limpieza.trabada(d)
         if (!d.vacuumCleaning()) Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" })
+        else potencia(deviceId, Limpieza.POTENCIA_MS)
         Limpieza.largaPedida = System.currentTimeMillis()
         io.execute {
             val r = try {

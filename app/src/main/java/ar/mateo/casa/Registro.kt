@@ -156,7 +156,7 @@ object Registro {
             val texto = when {
                 !d.online -> "sin conexión"
                 vac -> listOfNotNull(
-                    nombreValor(d.str("status") ?: "sin dato"),
+                    if (d.vacuumCleaning()) "limpiando" else nombreValor(d.str("status") ?: "sin dato"),
                     if (Limpieza.trabada(d)) "figura prendida pero está quieta" else null,
                     d.battery()?.let { "batería $it%" },
                     d.str("suction")?.let { "potencia ${nombreValor(it)}" },

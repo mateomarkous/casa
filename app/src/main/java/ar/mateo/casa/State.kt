@@ -267,7 +267,7 @@ object Casa {
     fun dock(deviceId: String) {
         val d = devices[deviceId] ?: return
         val cmd = d.vacuumDockCmd() ?: return
-        Registro.add(Registro.ASPIRADORA, "Tocaste: Volver a la base")
+        Registro.add(Registro.ASPIRADORA, "Pediste: Volver a la base")
         val a = apis[d.account] ?: return
         if (!docking.add(deviceId)) return // ya la estoy mandando (doble toque)
         busy[deviceId] = true

@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Registro.abierta(this)
         if (Casa.loggedIn.value) Casa.refresh(full = Casa.devices.isEmpty())
         Schedules.armAll(this)
         try { Watcher.arm(this) } catch (_: Throwable) {}
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         // Con la app en segundo plano deja de consultar la nube cada 8 s (ahorra batería).
         AppVisible.on.value = false
+        Registro.add(Registro.CASA, "Saliste de Casa")
         super.onStop()
     }
 }
@@ -454,15 +456,7 @@ fun SettingsScreen() {
                 BigButton("Actualizar ahora", Modifier.fillMaxWidth(), filled = false) { Casa.refresh(full = true); Nav.back() }
             }
         }
-        FoldCard("Ayudar a mejorar la app", "Enviar diagnóstico", Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Manda la lista técnica de funciones de tus equipos (sin contraseñas ni claves) para sumar lo que falte.", color = C.Sub, fontSize = 14.sp)
-                BigButton("Enviar diagnóstico", Modifier.fillMaxWidth(), filled = false) {
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, Casa.diagnostic()), "Enviar diagnóstico"))
-                }
-            }
-        }
+        RegistroCard()
         BigButton("Cerrar todas las sesiones", Modifier.fillMaxWidth(), accent = C.Red) { Casa.logout(); Nav.stack.clear(); Nav.current.value = Screen.Home }
         Text("Casa v${BuildConfig.VERSION_NAME}", color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
     }

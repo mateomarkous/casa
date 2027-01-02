@@ -256,6 +256,8 @@ object PhoneCharge {
         val t = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale("es")).format(java.util.Date())
         val old = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
         Store.putString("pc_log", (listOf("$t  $msg") + old).take(15).joinToString("\n"))
+        val falla = listOf("sin conexión", "no respondió", "no apagué Casa", "faltaba cortar", "error").any { it in msg }
+        Registro.add(Registro.CARGADOR, msg, falla)
     }
     fun logLines(): List<String> = (Store.getString("pc_log") ?: "").split("\n").filter { it.isNotBlank() }
 
@@ -470,6 +472,7 @@ fun VacHistoryCard(d: Device) {
 
 /** Apaga todo y arranca la aspiradora en automático. */
 fun meVoy() {
+    Registro.add(Registro.CASA, "Tocaste: Me voy")
     val sw = allItems().filter { it.switchable && it.kind != Kind.VACUUM }
     val wereOn = sw.filter { it.on }
     setItems(sw, false)
@@ -487,6 +490,8 @@ fun meVoy() {
 
 /** Lo mismo pero desde el atajo, sin la app abierta. Devuelve false si algún equipo no aceptó la orden. */
 fun meVoyBg(ctx: Context): Boolean {
+    Store.init(ctx)
+    Registro.add(Registro.CASA, "Me voy, con la app cerrada")
     var ok = true
     val all = Widgets.load(ctx, "widget_all").firstOrNull()
     if (all != null && Widgets.apply(ctx, all, false) > 0) ok = false

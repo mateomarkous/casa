@@ -232,7 +232,13 @@ class TuyaApi(private var session: Session, private val onToken: (Session) -> Un
         post("/v1.0/m/scene/ha/trigger", JsonObject(mapOf("homeId" to JsonPrimitive(homeId), "sceneId" to JsonPrimitive(sceneId))))
     }
 
+    /** Manda una orden y la anota en el registro (aceptada o no). */
     fun send(deviceId: String, commands: List<Pair<String, Any?>>) {
+        try { mandar(deviceId, commands) } catch (e: Exception) { Registro.orden(deviceId, commands, e); throw e }
+        Registro.orden(deviceId, commands, null)
+    }
+
+    private fun mandar(deviceId: String, commands: List<Pair<String, Any?>>) {
         val arr = JsonArray(commands.map { (c, v) -> JsonObject(mapOf("code" to JsonPrimitive(c), "value" to toJson(v))) })
         try { post("/v1.1/m/thing/$deviceId/commands", JsonObject(mapOf("commands" to arr))) }
         catch (e: TuyaException) {

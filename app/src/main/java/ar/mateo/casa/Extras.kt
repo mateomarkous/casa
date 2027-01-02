@@ -493,6 +493,8 @@ object Widgets {
 
     /** Prende o apaga una entrada leyendo antes cómo está de verdad. Devuelve el estado nuevo, o null si no se pudo. */
     fun toggle(ctx: Context, e: Entry): Boolean? {
+        Store.init(ctx)
+        Registro.add(if (e.vac) Registro.ASPIRADORA else Registro.EQUIPOS, "Tocaste ${e.name} en el widget, la cortina o un acceso")
         val apis = Casa.allApis(ctx)
         if (e.vac) {
             val t = e.targets.first()
@@ -525,6 +527,8 @@ object Widgets {
 
     /** Lleva una entrada a un estado (en la aspiradora: true = limpiar, false = apagarla donde está). Devuelve false si no se pudo. */
     fun set(ctx: Context, e: Entry, target: Boolean): Boolean {
+        Store.init(ctx)
+        Registro.add(if (e.vac) Registro.ASPIRADORA else Registro.EQUIPOS, "Tocaste ${e.name} en el widget o la cortina")
         if (!e.vac) return apply(ctx, e, target) == 0
         val t = e.targets.first()
         val d = DeviceCache.read().firstOrNull { it.id == t.dev } ?: return false

@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 /** Guarda las sesiones (Tuya, Macroled...) en el celular. Nunca salen del teléfono. Cuenta 0 = la principal. */
 object Store {
     private lateinit var p: SharedPreferences
-    fun init(ctx: Context) { if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("casa", Context.MODE_PRIVATE) }
+    fun init(ctx: Context) { if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("casa", Context.MODE_PRIVATE); Registro.init(ctx) }
     private fun k(slot: Int, key: String) = if (slot == 0) key else "a${slot}_$key"
 
     fun session(slot: Int = 0): Session? {
@@ -213,6 +213,7 @@ object Casa {
                 appCtx?.let { c -> io.execute { Watcher.check(c, snap) } }
                 done?.invoke()
                 val e = err
+                Registro.conexion(e?.let { friendly(it) })
                 error.value = e?.let { (if (failed.any { it != 0 }) "${Store.label(failed.first())}: " else "") + friendly(it) }
                 if (e is TuyaException && 0 in failed && (e.code == "1010" || e.code == "1004" || e.msg().contains("token", true))) expireMain()
             }
@@ -266,6 +267,7 @@ object Casa {
     fun dock(deviceId: String) {
         val d = devices[deviceId] ?: return
         val cmd = d.vacuumDockCmd() ?: return
+        Registro.add(Registro.ASPIRADORA, "Tocaste: Volver a la base")
         val a = apis[d.account] ?: return
         if (!docking.add(deviceId)) return // ya la estoy mandando (doble toque)
         busy[deviceId] = true
@@ -295,6 +297,7 @@ object Casa {
     fun larga(deviceId: String, done: (String?) -> Unit = {}) {
         val d = devices[deviceId] ?: return
         val a = apis[d.account] ?: return
+        Registro.add(Registro.ASPIRADORA, "Pediste: Limpieza larga")
         val trabada = Limpieza.trabada(d)
         if (!d.vacuumCleaning()) Limpieza.arrancar(d, d.functions["mode"]?.range?.firstOrNull { it == "smart" || it == "auto" })
         else potencia(deviceId, Limpieza.POTENCIA_MS)
@@ -336,6 +339,7 @@ object Casa {
             try {
                 val old = devices[deviceId] ?: return@execute
                 val d = a.devicesById(listOf(deviceId)) { old.homeId }.firstOrNull() ?: return@execute
+                Registro.estados(listOf(d.copy(functions = old.functions, statusSpecs = old.statusSpecs)))
                 ui { if (busy[deviceId] != true) devices[deviceId] = d.copy(functions = old.functions, statusSpecs = old.statusSpecs, room = old.room, account = slot) }
             } catch (_: Exception) {}
         }
@@ -345,6 +349,7 @@ object Casa {
         val a = apis[s.account] ?: return
         io.execute {
             val r = try { a.triggerScene(s.homeId, s.id); null } catch (e: Exception) { friendly(e) }
+            Registro.add(Registro.CASA, "Escena de Tuya «${s.name}» → " + (r?.let { "falló ($it)" } ?: "Tuya la aceptó"), r != null)
             ui { done(r) }
         }
     }

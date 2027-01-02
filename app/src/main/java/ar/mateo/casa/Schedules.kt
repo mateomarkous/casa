@@ -230,6 +230,7 @@ object Schedules {
                 Casa.main { if (::app.isInitialized) { list.clear(); list.addAll(upd) } }
             } else arm(ctx, s)
             notify(ctx, s, err)
+            Registro.add(Registro.HORARIOS, "Horario ${s.timeText()} · ${s.deviceName}: ${s.label} → " + (err?.let { "falló ($it)" } ?: "hecho"), err != null)
             // Si el horario hizo arrancar la aspiradora, succión al máximo
             if (err == null && !s.deviceId.startsWith(GHome.PREFIX)) try {
                 val d = DeviceCache.read().firstOrNull { it.id == s.deviceId }

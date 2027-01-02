@@ -58,6 +58,7 @@ object Watcher {
     @Synchronized
     fun check(ctx: Context, devices: List<Device>) {
         Store.init(ctx)
+        Registro.estados(devices)
         val now = System.currentTimeMillis()
         for (d in devices) {
             if (!d.online) continue
@@ -138,7 +139,7 @@ object Watcher {
             try { api.devicesById(cached.map { it.id }) { homes[it] ?: "" }.forEach { fresh[it.id] = it } } catch (_: Exception) {}
         }
         if (fresh.isEmpty()) return null
-        return cached.mapNotNull { c -> fresh[c.id]?.let { f -> c.copy(status = f.status, online = f.online) } }
+        return cached.mapNotNull { c -> fresh[c.id]?.let { f -> c.copy(status = f.status, online = f.online) } }.also { Registro.estados(it) }
     }
 
     fun notify(ctx: Context, id: Int, title: String, text: String) {
@@ -212,6 +213,10 @@ class ShortcutActivity : Activity() {
         val ctx = applicationContext
         Store.init(ctx)
         val a = intent.getStringExtra("a") ?: run { finish(); return }
+        // Anota que la acción llegó: si en una falla no figura, es que el celu no la ejecutó.
+        val acciones = mapOf("chg" to "Celu enchufado", "unchg" to "Celu desenchufado", "cut" to "Apagar cargadores", "sleep" to "Apagar Casa",
+            "on_chg" to "Prender cargadores", "bye" to "Me voy", "off" to "Apagar todo", "on" to "Prender todo")
+        Registro.add(if (a in setOf("chg", "unchg", "cut", "sleep", "on_chg")) Registro.CARGADOR else Registro.CASA, "Llegó la acción: ${acciones[a] ?: "acceso directo"}")
         // Rutina de Samsung "al enchufar / al desenchufar": sin pantalla ni cartel, solo la vigilancia del cargador.
         if (a == "on_chg") {
             thread { try { PhoneCharge.turnOn(ctx) } catch (_: Throwable) {} }

@@ -99,8 +99,13 @@ object Limpieza {
 
     /** Corre la escena de Tuya. Devuelve false si la escena no existe; si Tuya falla, tira el error. */
     private fun porEscena(a: TuyaApi, homeId: String, es: (String) -> Boolean = ::esEscenaBase): Boolean {
-        val s = a.scenes(homeId).firstOrNull { es(it.name) } ?: return false
-        a.triggerScene(homeId, s.id)
+        val s = a.scenes(homeId).firstOrNull { es(it.name) } ?: run {
+            Registro.add(Registro.ASPIRADORA, "No encontré en Tuya la escena que hacía falta", true)
+            return false
+        }
+        try { a.triggerScene(homeId, s.id) }
+        catch (e: Exception) { Registro.add(Registro.ASPIRADORA, "Escena de Tuya «${s.name}» → falló (${Registro.motivo(e)})", true); throw e }
+        Registro.add(Registro.ASPIRADORA, "Escena de Tuya «${s.name}» → Tuya la aceptó")
         return true
     }
 

@@ -270,5 +270,14 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Schedules.armAll(ctx.applicationContext)
         try { Store.init(ctx); Watcher.arm(ctx.applicationContext) } catch (_: Throwable) {}
+        // Al actualizar Casa o reiniciar el celu, Android borra las alarmas. Si justo estaba cargando, hay que retomar
+        // la vigilancia acá: si no, nadie corta el cargador hasta que se abra la app.
+        val motivo = when (intent.action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED -> "Casa actualizada"
+            Intent.ACTION_BOOT_COMPLETED -> "Celu reiniciado"
+            else -> return
+        }
+        val pr = goAsync()
+        thread { try { PhoneCharge.quick(ctx.applicationContext, motivo) } catch (_: Throwable) {} finally { pr.finish() } }
     }
 }

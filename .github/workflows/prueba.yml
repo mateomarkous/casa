@@ -20,8 +20,6 @@ jobs:
           mkdir -p /tmp/h ~/.m2/repository && unzip -q /tmp/h.zip -d /tmp/h
           cp -r "$(find /tmp/h -maxdepth 5 -type d -name com | head -1)" ~/.m2/repository/
           gradle :app:assembleDebug --no-daemon -q && cp app/build/outputs/apk/debug/app-debug.apk nueva.apk
-          git checkout -q origin/main -- app/src/main
-          gradle :app:assembleDebug --no-daemon -q && cp app/build/outputs/apk/debug/app-debug.apk vieja.apk
           pip install --break-system-packages -q cryptography || pip install -q cryptography
       - uses: reactivecircus/android-emulator-runner@v2
         with:

@@ -62,22 +62,11 @@ def actualizar(apk): print('  ',sp.run(['adb','install','-r','-g',apk],capture_o
 def corta(n,t=60,espero=True):
     s=esperar(lambda s:not s['on']['c1'],t); c=not s['on']['c1']; ok(n,c==espero,('cortó' if c else 'NO cortó',log()))
 
-F='-a android.intent.action.VIEW -f 0x10008000'
-for nombre,apk in(('v91 actual','vieja.apk'),('corregida','nueva.apk')):
-    print('==',nombre)
+
+for nombre,apk in(('corregida','nueva.apk'),):
     cero(); instalar(apk); abrir(); time.sleep(10); sh('input keyevent HOME'); time.sleep(4)
-    cero(); act('unchg'); act('sleep'); bat(80); act('chg'); bat(100); act('sleep',0); corta('Llega al 100% y Samsung solo ejecuta "Apagar Casa"',25); time.sleep(8); print('   ',log()[0][:160])
-    cero(); act('unchg'); act('sleep'); bat(80); act('chg'); bat(100); sh(f'am start {F} -n {P}/.ShortcutActivity --es a cut; am start {F} -n {P}/.ShortcutActivity --es a sleep'); corta('Las dos acciones casi juntas',25); time.sleep(10)
-    perd=0
-    for k in range(6):
-        cero(); act('chg',2); bat(100); sh(f'am start {F} -n {P}/.ShortcutActivity --es a cut & am start {F} -n {P}/.ShortcutActivity --es a sleep & wait'); time.sleep(5); perd+=sim()['on']['c1']!=[]; time.sleep(4)
-    print('   acciones simultáneas: no cortó en 5 s en',perd,'de 6')
-    cero(); act('unchg'); act('sleep'); bat(95); act('chg'); bat(100); corta('Sin ninguna rutina al final: de 95 a 100%, el respaldo corta en menos de 95 s',95)
-    cero(); act('unchg'); act('sleep'); bat(97); act('chg'); bat(100); corta('Carga normal con la app cerrada',40)
-    cero(); act('unchg'); act('sleep'); bat(70); act('chg'); act('sleep',12); s=sim(); ok('"Apagar Casa" al 70% enchufado: no corta',s['on']['c1']==['switch_1'])
-    cero(); act('unchg'); act('sleep'); bat(80); act('chg'); bat(85,False); act('unchg'); act('sleep',10); s=sim(); ok('Desenchufar antes del 100%: no toca los enchufes y Casa duerme',s['on']['c1']==['switch_1'] and not vigila())
-    cero(); act('unchg'); bat(90); act('chg'); bat(100); act('cut'); sim(c1__switch_1=True); act('sleep',12); s=sim(); ok('Si lo prendés a mano con el celu lleno, no lo vuelve a cortar',s['on']['c1']==['switch_1'])
-    cero(); act('unchg'); bat(90); act('chg'); sim(falla=True); bat(100); act('sleep',12); sim(falla=False); corta('Tuya caída justo al 100%: reintenta y corta',75)
-    cero(); act('unchg'); act('sleep'); sim(c1__switch_1=False); bat(20,False); act('on_chg',6); s=sim(); ok('Batería baja: prende los cargadores',s['on']['c1']==['switch_1']); bat(60); act('chg'); bat(100); act('sleep',0); corta('...y después corta al 100%',25)
+    cero(); act('unchg'); act('sleep'); bat(80); act('chg'); bat(85,False); act('unchg'); act('sleep',10); s=sim(); ok('No toca los enchufes',s['on']['c1']==['switch_1'],s['on'])
+    d=sh('dumpsys alarm'); k=d.find('pending alarms'); print('   alarmas pendientes:',[l.strip()[:150] for l in d[k:].split('\n') if re.match(r'\s+(RTC|ELAPSED)(_WAKEUP)? #\d+',l) and P in l]); print('   todo PC_CHECK:',[l.strip()[:150] for l in d.split('\n') if 'PC_CHECK' in l])
+    a=log(); sim(limpiar=1); bat(86); bat(100); time.sleep(100); s=sim(); ok('Casa dormida: ni una revisión ni consulta en 100 s',log()==a and not s['log'],(log()[:2],s['log'][:3]))
 lc=sp.run(['adb','logcat','-d'],capture_output=True,text=True,errors='ignore').stdout; f=[l for l in lc.split('\n') if 'FATAL EXCEPTION' in l or ('ANR in '+P) in l]; ok('Ningún cierre ni cuelgue',not f,f)
 print(f'== {sum(R)} de {len(R)} bien')

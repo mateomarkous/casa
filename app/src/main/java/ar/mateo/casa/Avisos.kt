@@ -222,7 +222,7 @@ class ShortcutActivity : Activity() {
             finish(); return
         }
         if (a == "cut") {
-            thread { try { PhoneCharge.cutNow(ctx) } catch (_: Throwable) {} }
+            thread { try { PhoneCharge.cutNow(ctx) } catch (e: Throwable) { PhoneCharge.log("Rutina: cortar · error ${e.javaClass.simpleName}") } }
             finish(); return
         }
         if (a == "chg" || a == "unchg") {

@@ -139,11 +139,9 @@ object PhoneCharge {
         // Cerca del final mira cada 10 s (el celu está enchufado: sin modo ahorro, y no usa internet).
         val tg = target
         if (pct >= tg - 3) return 10_000L
-        if (tg >= 100) {
-            val rem = try { ctx.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() } catch (_: Throwable) { -1L }
-            if (rem > 0) return (rem - 60_000L).coerceIn(60_000L, 10 * 60_000L)
-        }
-        return if (pct >= tg - 10) 2 * 60_000L else 5 * 60_000L
+        // Según lo que falta (40 s por punto, más rápido de lo que carga el celu), para llegar a esos últimos 3 puntos
+        // sin pasarse. No se usa el tiempo que estima Android: el 01/01/2027 dijo de más y Casa miró 2 minutos tarde.
+        return ((tg - 3 - pct) * 40_000L).coerceIn(20_000L, if (tg >= 100) 10 * 60_000L else 5 * 60_000L)
     }
 
     /** Mientras carga, vuelve a mirar (aunque la app esté cerrada). Alarma exacta para que Samsung no la atrase. */
@@ -179,11 +177,17 @@ object PhoneCharge {
     /**
      * Rutina "Apagar Casa": saca todo lo que la despierta en segundo plano (alarmas del cargador,
      * revisión de 15 minutos y el aviso de carga). Los horarios de los equipos siguen igual.
-     * Si todavía falta cortar los cargadores (la acción anterior de la rutina sigue andando), espera hasta 25 s.
+     * Si todavía falta cortar los cargadores, espera 6 s a la acción "Apagar cargadores" de la rutina. Si no aparece
+     * (a veces Samsung no la ejecuta) y el celu ya llegó al tope, los corta esta misma acción.
      */
     fun sleep(ctx: Context) {
         var waited = 0
-        while (Store.getString("pc_armed") == "1" && read(ctx)?.second == true && waited < 25) { Thread.sleep(1000); waited++ }
+        while (Store.getString("pc_armed") == "1" && read(ctx)?.second == true && waited < 6) { Thread.sleep(1000); waited++ }
+        val (pct, pl) = read(ctx) ?: (-1 to false)
+        if (Store.getString("pc_armed") == "1" && pl && pct >= target) {
+            log("Rutina: faltaba cortar, corto ahora")
+            cutNow(ctx)
+        }
         if (Store.getString("pc_armed") == "1" && read(ctx)?.second == true) {
             log("Rutina: no apagué Casa (falta cortar los cargadores)"); return
         }
